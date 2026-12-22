@@ -1,291 +1,277 @@
 # Visitor Counter Service
 
-A lightweight, standalone backend service written in Go that tracks unique
-website visitors by IP address. It is built to be consumed by frontend-only
-websites that have no backend of their own, but is designed so that it can
-later serve full-stack applications and multiple independent websites as
-well.
+A small Go API that counts total views and unique visitors for websites that have no backend.
 
-This document captures the problem statement, the research behind the
-design decisions, the architecture, and the plan for implementation. It
-will evolve as the project grows.
+Static sites have nowhere to store a visitor count. This service gives them one: the site sends a request when a page loads, and the API returns the updated totals to display. It sets no cookies and never stores IP addresses.
 
-## Problem Statement
+It powers the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and its public read endpoints can be used by any other project.
 
-A lot of small websites, portfolios, landing pages, and static sites have
-no backend at all. If the owner of such a site wants to know how many
-people have visited, there is no natural place to store or compute that
-number, since there is no server or database attached to the site.
+## Contents
 
-The goal of this project is to provide that missing piece as a separate,
-reusable service. Any website can "register" with this service and get
-back a unique site identifier. Once registered, the site can send a small
-request to this service whenever a page loads, and the service will take
-care of counting how many unique visitors have shown up, without the
-website owner having to build or maintain any backend infrastructure of
-their own.
+- [Features](#features)
+- [How counting works](#how-counting-works)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [API](#api)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Privacy and security](#privacy-and-security)
+- [Development](#development)
+- [Deployment](#deployment)
+- [Limitations](#limitations)
+- [Contributing](#contributing)
 
-For the first version, "unique visitor" is defined purely by IP address.
-This is a simple starting point, and it is explicitly a known
-approximation rather than a perfect solution, for reasons explained
-below. Later versions can layer on more accurate or more configurable
-ways of identifying a unique visitor.
+## Features
 
-## Why This Needs Its Own Project
+- **Total views and unique visitors**, counted for the site as a whole
+- **Analytics** by day, country, device type and referrer
+- **Public read endpoints** that need no API key and work from any website
+- **Accurate under load**: simultaneous visits are neither lost nor counted twice
+- **Several sites on one deployment**, each with its own counts and settings
+- **Abuse protection** through bot filtering, rate limits and origin checks
 
-It would be tempting to bolt visitor counting directly onto a single
-website, but keeping it as a separate service has real advantages:
+## How counting works
 
-- It can be reused across many websites, not just one.
-- The tracking logic, storage, and API can evolve independently of any
-  single website's codebase.
-- It becomes a small product in its own right, something other
-  developers could register their sites against, similar in spirit to
-  services like GoatCounter or Plausible, but intentionally simpler and
-  self-hostable.
-- It forces a clean API boundary from day one, which makes it much
-  easier to add features later without breaking existing integrations.
+| Term | Meaning |
+| --- | --- |
+| Total views | Every accepted page load, including refreshes |
+| Unique visitors | Visitors counted once per counting window |
+| Counting window | Starts when a visitor is counted; refreshing does not extend it. 1 hour by default |
+| Same visitor | Same site, IP address and browser signature (user agent) |
 
-## Research and Design Decisions
+For example, with a 1-hour window, one person who loads the site at 10:00, 10:20 and 11:05 adds 3 total views and 2 unique visitors.
 
-Before writing any code, the following questions were worked through,
-since they directly shape the schema and the API.
+## Getting started
 
-### How do we identify a "unique" visitor for now
+You need [Go](https://go.dev/doc/install), [Docker](https://docs.docker.com/get-docker/) and the [goose](https://github.com/pressly/goose) migration tool.
 
-The simplest signal available on every single HTTP request, with no
-cooperation needed from the visitor's browser, is their IP address. So
-version one of this service will:
+1. Clone the repository and start PostgreSQL:
 
-1. Read the visitor's IP address from the incoming request.
-2. Hash it before storing it, rather than storing the raw IP.
-3. Check whether that hash has already been recorded for the given site.
-4. If not, count it as a new unique visitor and store it.
-5. If it has, simply update a "last seen" timestamp, without increasing
-   the unique count.
+   ```bash
+   git clone https://github.com/kritagya20/Visitor-Counter-Service.git
+   cd Visitor-Counter-Service
+   docker compose up -d
+   ```
 
-Hashing the IP instead of storing it directly matters for two reasons.
-First, it keeps the raw personal data out of the database, which is
-better practice around privacy regulations such as GDPR, even though
-hashing alone does not make the service fully compliant on its own.
-Second, it still allows exact deduplication, since the same IP will
-always hash to the same value.
+2. Set the environment variables, using the database credentials from `docker-compose.yml`:
 
-### Known limitations of IP based uniqueness
+   ```bash
+   export DATABASE_URL="postgres://USER:PASSWORD@localhost:5432/DATABASE?sslmode=disable"
+   export VISITOR_HASH_KEY="$(openssl rand -hex 32)"
+   export PORT=8080
+   ```
 
-This approach is a reasonable starting point, but it is not perfectly
-accurate, and it is worth writing this down explicitly so it does not
-get treated as a bug later:
+3. Create the tables and start the server:
 
-- Multiple people behind the same router or office network share one
-  public IP address, so several real visitors can be undercounted as
-  one.
-- Mobile networks and many ISPs assign IP addresses dynamically, so the
-  same person can appear as multiple visitors over time.
-- IPv6 addresses are often assigned per device or even per session, so
-  raw IPv6 addresses may need to be grouped by subnet rather than
-  compared exactly, or the count will be inflated. This is an open
-  design question to revisit once real traffic is being handled.
-- VPNs and proxies can make one person look like many different
-  visitors, or make many people look like one.
+   ```bash
+   goose -dir migrations postgres "$DATABASE_URL" up
+   go run ./cmd/server
+   ```
 
-None of this blocks a version one release. It simply means "unique
-visitors" should be understood as "unique IP addresses observed," and
-that framing should be kept honest in any documentation or UI that
-displays this number. A more accurate identification method, such as a
-first-party cookie or a client generated fingerprint, is a natural
-future addition and the schema is being kept flexible enough to support
-it.
+4. In another terminal with the same variables set, use the admin command to register a site and its allowed origin:
 
-### How a website talks to this service
+   ```bash
+   go run ./cmd/admin -h
+   ```
 
-Since the primary consumer is a frontend-only website with no backend,
-the interaction has to work purely from the browser. The plan is:
+The API is now available at `http://localhost:8080`.
 
-1. A website owner registers their site with this service once, and
-   receives a site identifier and an API key.
-2. They add a small script tag to their website, pointing at a script
-   served by this service.
-3. That script fires a request to this service's API when a page loads.
-4. The service reads the visitor's IP directly from that incoming
-   request. The IP is never sent by the client itself, since a client
-   could lie about it. It is always read server side from the
-   connection or from trusted proxy headers.
+## Usage
 
-Because the client's IP is being read from proxy headers in many real
-deployments, correctly identifying the real visitor IP behind
-Cloudflare, a load balancer, or any reverse proxy is an important detail
-that needs explicit handling, rather than trusting the first header that
-looks right.
+Record a visit when the page loads. The browser sends the `Origin` header itself, and it must match the origin registered for the site.
 
-Even though the first consumer is frontend-only, the API is not being
-designed exclusively around that. A full-stack project should be able to
-call the same API directly from its own backend, using its own API key,
-so that the service works equally well as a drop-in script for static
-sites and as a small internal API call for backend projects.
+```js
+const API = "https://your-deployment.vercel.app";
 
-### Multi-tenancy from day one
+const response = await fetch(`${API}/v1/sites/portfolio/visits`, {
+  method: "POST",
+  signal: AbortSignal.timeout(5000),
+});
 
-Since the long-term goal is for other people to be able to use this for
-their own websites, the data model is being designed around multiple
-independent sites from the very first version, rather than assuming a
-single hardcoded website. Every website that registers gets its own
-identifier and its own API key, and all visitor data is scoped to that
-site. This avoids a painful migration later when the project moves from
-"my personal tool" to "something other people can register for."
-
-## High Level Architecture
-
-```
-                    +-------------------------+
-                    |   Any Website            |
-                    |   (script tag) OR         |
-                    |   (backend API call)      |
-                    +-------------------------+
-                                |
-                                v
-                    +-------------------------+
-                    |   Visitor Counter API     |
-                    |   (Go service)            |
-                    |                            |
-                    |   - reads visitor IP       |
-                    |   - hashes IP               |
-                    |   - checks/records unique  |
-                    |   - returns current count  |
-                    +-------------------------+
-                                |
-                                v
-                    +-------------------------+
-                    |   Database                 |
-                    |   (sites, visits)          |
-                    +-------------------------+
+if (response.ok) {
+  const { totalViews, uniqueVisitors } = await response.json();
+  // Display the totals.
+}
 ```
 
-## Tech Stack
+Run this after the page has rendered, and hide the counter if the request fails, so that an outage never affects the page.
 
-| Concern | Choice | Reasoning |
-|---|---|---|
-| Language | Go | Single static binary, fast, low memory, easy to self-host |
-| HTTP routing | `chi` | Lightweight, idiomatic, good middleware support |
-| Database | PostgreSQL | Durable storage, easy uniqueness constraints via `ON CONFLICT` |
-| DB driver | `pgx` | Well maintained, good performance, native to Postgres |
-| Migrations | `golang-migrate` | Keeps schema changes tracked and reversible |
-| Deployment | Docker, single binary | Go makes this close to zero-effort |
+To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests.
 
-This may evolve. Redis is a likely future addition if the read load on
-the count endpoint grows, since counting unique items is something Redis
-handles very efficiently with structures built for exactly this purpose.
+To read the totals from anywhere else:
 
-## Data Model, Version One
-
-```
-sites
-  id            uuid, primary key
-  name          text
-  api_key       text, unique
-  created_at    timestamp
-
-visits
-  id            bigserial, primary key
-  site_id       uuid, references sites(id)
-  ip_hash       text
-  first_seen    timestamp
-  last_seen     timestamp
-
-  unique constraint on (site_id, ip_hash)
+```bash
+curl https://your-deployment.vercel.app/v1/sites/portfolio/summary
 ```
 
-The unique constraint on `(site_id, ip_hash)` is what actually enforces
-"one entry per unique IP per site" at the database level, rather than
-relying on application code to check first and insert second, which
-would be prone to race conditions under real traffic.
+## API
 
-## API, Version One
+[`openapi.yaml`](openapi.yaml) is the full reference.
 
-```
-POST /api/v1/hit
-Headers: X-API-Key: <site api key>
-Body: none required, IP is read from the request itself
-Response:
-  {
-    "unique_count": 4213,
-    "is_new_visitor": true
-  }
+| Endpoint | Purpose | Access |
+| --- | --- | --- |
+| `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin |
+| `GET /v1/sites/{siteId}/summary` | Return the totals | Public |
+| `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | Public |
 
-GET /api/v1/count?site_id=<site id>
-Response:
-  {
-    "unique_count": 4213
-  }
+### Visits and summary
 
-GET /api/v1/badge?site_id=<site id>
-Response: an SVG image showing the current count as a visual badge
+Both endpoints return the same response:
+
+```json
+{
+  "siteId": "portfolio",
+  "totalViews": 1240,
+  "uniqueVisitors": 310,
+  "refreshSeconds": 30,
+  "windowMinutes": 60
+}
 ```
 
-The badge endpoint is a small addition on top of the core requirement,
-included because it is a common and genuinely useful way for people to
-display a visitor count on their site without writing any code beyond
-an `img` tag.
+### Stats
 
-## Registering a Website
+`from` and `to` are dates in `YYYY-MM-DD` format. A request can cover up to 365 days; without dates, it returns the last 30. Days follow India time (UTC+05:30).
 
-A registration endpoint will allow a new site to be added, returning a
-site id and an API key. In version one this may be a simple manually
-protected endpoint or CLI command, since the number of registered sites
-will be small. A proper self-serve registration flow, possibly with a
-small dashboard, is planned as a later feature rather than a version one
-requirement.
-
-## Frontend Integration Example
-
-For a purely frontend website with no backend, integration is meant to
-be a single line:
-
-```html
-<script src="https://your-service-domain.com/counter.js" data-site="SITE_ID" async></script>
+```json
+{
+  "siteId": "portfolio",
+  "from": "2026-12-21",
+  "to": "2026-12-22",
+  "daily": [
+    { "date": "2026-12-21", "totalViews": 42, "uniqueVisitors": 15 },
+    { "date": "2026-12-22", "totalViews": 38, "uniqueVisitors": 12 }
+  ],
+  "countries": [
+    { "name": "IN", "totalViews": 61 },
+    { "name": "unknown", "totalViews": 19 }
+  ],
+  "devices": [
+    { "name": "desktop", "totalViews": 55 },
+    { "name": "mobile", "totalViews": 25 }
+  ],
+  "referrers": [
+    { "name": "direct", "totalViews": 50 },
+    { "name": "linkedin.com", "totalViews": 30 }
+  ]
+}
 ```
 
-This script sends a request to the `hit` endpoint when the page loads.
-No other setup is required on the website's side.
+### Errors and limits
 
-## Full-Stack Integration Example
+| Status | Cause |
+| --- | --- |
+| `400` | Invalid date or date range |
+| `403` | Visit sent from an unregistered origin |
+| `404` | Unknown site ID |
+| `429` | Rate limit exceeded |
 
-A backend project can call the same API directly from its own server
-code, using its API key, whenever it handles a page request. This is
-more robust than the script tag approach, since it does not depend on
-the visitor's browser executing JavaScript, and it is not affected by
-ad blockers that may block third-party tracking scripts.
+Each IP address can make 30 visit requests and 60 read requests a minute. Read responses are cached for 15 seconds, so totals can be slightly behind.
 
-## Planned Future Enhancements
+## Configuration
 
-These are intentionally not part of version one, but the project is
-being structured so that none of them require breaking changes to the
-existing schema or API:
+### Environment variables
 
-- Per-page visit counts, not just a single count per site
-- Time-series data, so counts can be viewed by day, week, or month
-- Referrer tracking, to see where visitors are coming from
-- Configurable uniqueness rules per site, for example IP only, IP plus
-  user agent, or a first-party cookie based approach
-- A small dashboard for site owners to view their own statistics
-- Rate limiting and abuse protection per API key
-- Basic bot filtering based on user agent patterns
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `VISITOR_HASH_KEY` | Secret key used to hash visitor identifiers |
+| `PORT` | Port the server listens on; set by the host in production |
 
-## Use Cases
+### Site settings
 
-- A personal portfolio site with no backend that wants a visible visitor
-  count.
-- A blog built as a static site that wants to know its real traffic
-  without pulling in a heavy third-party analytics script.
-- A full-stack side project that wants a simple internal way to track
-  unique visitors without setting up its own analytics table and logic.
-- Eventually, other developers registering their own websites against a
-  hosted instance of this service, the same way people use lightweight
-  hosted counters today, but with the option to self-host instead.
+Settings are stored with each site and changed through `cmd/admin`. The API does not accept them from the browser, because a visitor could otherwise shorten the window and inflate the count.
 
-## Project Status
+| Setting | Allowed values | Default |
+| --- | --- | --- |
+| Refresh interval | Off, or 15 seconds to 5 minutes | 30 seconds |
+| Counting window | 15 minutes to 24 hours | 1 hour |
 
-This project is in the planning and initial development stage. This
-README reflects the research and design decisions made before writing
-code, and will be updated as the implementation progresses and as real
-usage surfaces gaps in the current design.
+Neither change needs a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    S["Registered website"] -->|"record visits, read totals"| E["Vercel edge cache"]
+    O["Other projects"] -->|"read totals and stats"| E
+    E -->|"visits and uncached reads"| A["Go API"]
+    A -->|SQL| D[("PostgreSQL on Neon")]
+```
+
+For each visit, the API:
+
+1. Checks the site, origin, input size and rate limit.
+2. Returns the current totals without counting if the visitor is a known bot.
+3. Hashes the visitor's details and discards the IP address.
+4. Updates the counting window, totals and daily analytics in one transaction.
+
+PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLICT` statement. It locks the visitor's row, so simultaneous requests from one person cannot both count as unique.
+
+| Part | Choice | Why |
+| --- | --- | --- |
+| API | Go with `net/http` | Starts quickly, and three endpoints need no framework |
+| Database | PostgreSQL | One transaction keeps all the counts consistent |
+| Database access | `pgx` with plain SQL | Queries stay visible and easy to review |
+| Migrations | `goose` | Schema changes are versioned SQL files |
+| Caching | HTTP caching at the edge | Reduces database load without running another service |
+
+### Project structure
+
+```text
+cmd/server/          Starts the HTTP server
+cmd/admin/           Adds sites and changes their settings
+internal/api/        Routes, validation and responses
+internal/visits/     Counting rules
+internal/store/      SQL queries
+migrations/          Database schema versions
+loadtest/            k6 scripts
+openapi.yaml         API reference
+docker-compose.yml   Local PostgreSQL
+vercel.json          Region and build settings
+```
+
+The React counter component lives in the portfolio's own repository.
+
+## Privacy and security
+
+| Data | Stored |
+| --- | --- |
+| Totals and daily counts | Permanently |
+| Visitor identifier | As a keyed hash (HMAC-SHA256). It expires with the counting window and is deleted when a later visit is recorded |
+| IP address | Never stored in readable form or logged. Rate limiting uses a hash |
+| Referrer | Domain only, never the full URL |
+
+- `DATABASE_URL` and `VISITOR_HASH_KEY` are secrets. Keep them on the server and out of the repository.
+- The IP address and country come only from headers set by Vercel, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
+- The origin check stops other websites from recording visits, but scripts can fake an origin. Rate limits reduce this abuse; they cannot remove it entirely.
+
+## Development
+
+Run the tests:
+
+```bash
+go test ./...
+```
+
+Integration tests run against a real PostgreSQL database and cover simultaneous visits. Start it with `docker compose up -d` first.
+
+The [k6](https://k6.io/) scripts in `loadtest/` measure performance. Run them locally or against a separate test database, because they add to the counts of whichever database they reach.
+
+## Deployment
+
+The API runs on [Vercel](https://vercel.com/docs/functions/runtimes/go) with a [Neon](https://neon.com/) PostgreSQL database, both in Singapore to keep queries fast.
+
+GitHub Actions checks formatting, linting and tests on every pull request. A merge to `main` runs the tests again, applies the migrations, deploys the API and then checks the live summary endpoint.
+
+To deploy your own copy, set `DATABASE_URL` and `VISITOR_HASH_KEY` in your Vercel project, run the migrations against your database and register your site. The API is a standard Go server, so it can also run on other hosts.
+
+## Limitations
+
+- **Counts are estimates.** Two people on one network with identical browsers count as one visitor, and one person on two devices counts as two.
+- **Counts cover the whole site.** There are no per-page counts.
+- **There is no dashboard or signup.** The owner of the deployment registers and manages its sites.
+- **A determined attacker can inflate the count** by using many IP addresses.
+
+## Contributing
+
+Bug reports, questions and suggestions are welcome in [GitHub Issues](https://github.com/kritagya20/Visitor-Counter-Service/issues). For larger changes, please open an issue before sending a pull request. Include tests with any change to the counting rules.
