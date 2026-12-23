@@ -75,10 +75,18 @@ You need [Go](https://go.dev/doc/install), [Docker](https://docs.docker.com/get-
    go run ./cmd/server
    ```
 
-4. In another terminal with the same variables set, use the admin command to register a site and its allowed origin:
+4. In another terminal with the same variables set, add your site and its allowed origin:
 
    ```bash
-   go run ./cmd/admin -h
+   go run ./cmd/admin add-own-site -id portfolio -origin http://localhost:5173
+   ```
+
+5. Record a visit. In production, Vercel adds the address header itself:
+
+   ```bash
+   curl -X POST http://localhost:8080/v1/sites/portfolio/visits \
+     -H "Origin: http://localhost:5173" \
+     -H "X-Vercel-Forwarded-For: 203.0.113.7"
    ```
 
 The API is now available at `http://localhost:8080`. Sharing one database account is fine locally; production uses two.
@@ -184,6 +192,7 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | `404` | Unknown or unverified site ID |
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded |
+| `500` | The service failed; the visit may not have been counted |
 | `503` | Service paused by the operator |
 
 Each network address can make 30 visit requests and 60 read requests a minute. Public responses are cached for 15 seconds, so totals can be slightly behind. Private analytics are never cached.
@@ -307,7 +316,12 @@ Run the tests:
 go test ./...
 ```
 
-Integration tests run against a real PostgreSQL database and cover simultaneous visits. Start it with `docker compose up -d` first.
+Integration tests run against a real PostgreSQL database and cover simultaneous visits. They are skipped unless `TEST_DATABASE_URL` points to a migrated database. Never use the live one:
+
+```bash
+export TEST_DATABASE_URL="$DATABASE_URL"
+go test -race -count=1 ./...
+```
 
 The [k6](https://k6.io/) scripts in `loadtest/` measure performance. Run them locally or against a separate test database, because they add to the counts of whichever database they reach. Raise the traffic caps for these runs.
 
