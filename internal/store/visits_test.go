@@ -1,0 +1,268 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
+)
+
+// testDB holds one connection pool as the owner and one with only the API's rights.
+type testDB struct {
+	owner, api *Store
+}
+
+// openTestDB needs a migrated database in TEST_DATABASE_URL.
+func openTestDB(t *testing.T) testDB {
+	t.Helper()
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	open := func(databaseURL string) *Store {
+		s, err := Open(t.Context(), databaseURL)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		t.Cleanup(s.Close)
+		return s
+	}
+	return testDB{owner: open(databaseURL), api: open(databaseURL + "&options=-c%20role%3Dcounter_api")}
+}
+
+// addSite creates a site with a random ID, so tests never share counts.
+func (db testDB) addSite(t *testing.T) visits.Site {
+	t.Helper()
+	site := visits.Site{ID: "test-" + strings.ToLower(rand.Text()), Origin: "https://example.com", WindowMinutes: 60}
+	if err := db.owner.AddOwnSite(t.Context(), site.ID, site.Origin, visits.Settings{RefreshSeconds: 30, WindowMinutes: 60}); err != nil {
+		t.Fatalf("add site: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.owner.pool.Exec(context.Background(), `DELETE FROM sites WHERE site_id = $1`, site.ID) // leftover test rows are harmless
+	})
+	return site
+}
+
+func (db testDB) visit(t *testing.T, site visits.Site, visitor string) Totals {
+	t.Helper()
+	totals, err := db.api.RecordVisit(t.Context(), site, []byte(visitor))
+	if err != nil {
+		t.Fatalf("record visit: %v", err)
+	}
+	return totals
+}
+
+// expireWindows ends every counting window of a site, as if the time had passed.
+func (db testDB) expireWindows(t *testing.T, site visits.Site) {
+	t.Helper()
+	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE visitor_windows SET expires_at = now() WHERE site_id = $1`, site.ID); err != nil {
+		t.Fatalf("expire windows: %v", err)
+	}
+}
+
+// wantCounts checks the site's row and today's row, not only what the visitor was told.
+func (db testDB) wantCounts(t *testing.T, site visits.Site, views, uniques int64) {
+	t.Helper()
+	var siteViews, siteUniques, dayViews, dayUniques int64
+	err := db.owner.pool.QueryRow(t.Context(), `
+		SELECT s.total_views, s.unique_visitors, coalesce(sum(d.total_views), 0)::bigint, coalesce(sum(d.unique_visitors), 0)::bigint
+		FROM sites s LEFT JOIN daily_totals d USING (site_id)
+		WHERE s.site_id = $1 GROUP BY s.site_id`, site.ID).Scan(&siteViews, &siteUniques, &dayViews, &dayUniques)
+	if err != nil {
+		t.Fatalf("read counts: %v", err)
+	}
+	if siteViews != views || siteUniques != uniques {
+		t.Errorf("site has %d views and %d unique visitors, want %d and %d", siteViews, siteUniques, views, uniques)
+	}
+	if dayViews != views || dayUniques != uniques {
+		t.Errorf("days have %d views and %d unique visitors, want %d and %d", dayViews, dayUniques, views, uniques)
+	}
+}
+
+// visitTogether sends all visits at the same moment.
+func (db testDB) visitTogether(t *testing.T, site visits.Site, count int, visitor func(int) string) {
+	t.Helper()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Go(func() {
+			<-start
+			if _, err := db.api.RecordVisit(t.Context(), site, []byte(visitor(i))); err != nil {
+				t.Errorf("visit %d: %v", i, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+}
+
+func TestRefreshesCountOneUniqueVisitor(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	for want := int64(1); want <= 3; want++ {
+		if got := db.visit(t, site, "ann"); got != (Totals{want, 1, 30, 60}) {
+			t.Errorf("visit %d returned %+v", want, got)
+		}
+	}
+	db.wantCounts(t, site, 3, 1)
+}
+
+func TestVisitorCountsAgainAfterWindow(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.visit(t, site, "ann")
+	db.expireWindows(t, site)
+	db.visit(t, site, "ann")
+	db.visit(t, site, "ann")
+	db.wantCounts(t, site, 3, 2)
+}
+
+func TestRefreshDoesNotExtendWindow(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	expiry := func() (at time.Time) {
+		if err := db.owner.pool.QueryRow(t.Context(), `SELECT expires_at FROM visitor_windows WHERE site_id = $1`, site.ID).Scan(&at); err != nil {
+			t.Fatalf("read expiry: %v", err)
+		}
+		return at
+	}
+	db.visit(t, site, "ann")
+	first := expiry()
+	db.visit(t, site, "ann")
+	if second := expiry(); !second.Equal(first) {
+		t.Errorf("window end moved from %v to %v", first, second)
+	}
+	if left := time.Until(first); left < 58*time.Minute || left > 61*time.Minute {
+		t.Errorf("window ends in %v, want about an hour", left)
+	}
+}
+
+func TestSimultaneousDifferentVisitors(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.visitTogether(t, site, 100, func(i int) string { return fmt.Sprint("visitor ", i) })
+	db.wantCounts(t, site, 100, 100)
+}
+
+func TestSimultaneousVisitsFromOneVisitor(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.visitTogether(t, site, 20, func(int) string { return "ann" })
+	db.wantCounts(t, site, 20, 1)
+
+	// The window ends while cleanup and new claims compete for the same row.
+	db.expireWindows(t, site)
+	db.visitTogether(t, site, 20, func(int) string { return "ann" })
+	db.wantCounts(t, site, 40, 2)
+}
+
+func TestSimultaneousReturningVisitors(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	visitor := func(i int) string { return fmt.Sprint("visitor ", i%25) }
+	db.visitTogether(t, site, 100, visitor)
+	db.expireWindows(t, site)
+	db.visitTogether(t, site, 100, visitor)
+	db.wantCounts(t, site, 200, 50)
+}
+
+func TestSitesCountSeparately(t *testing.T) {
+	db := openTestDB(t)
+	one, two := db.addSite(t), db.addSite(t)
+	db.visit(t, one, "ann")
+	db.visit(t, one, "ann")
+	db.visit(t, two, "ann")
+	db.wantCounts(t, one, 2, 1)
+	db.wantCounts(t, two, 1, 1)
+}
+
+func TestExpiredWindowsAreRemoved(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.visit(t, site, "ann")
+	db.expireWindows(t, site)
+	db.visit(t, site, "bob")
+	var left int
+	if err := db.owner.pool.QueryRow(t.Context(), `SELECT count(*) FROM visitor_windows WHERE site_id = $1`, site.ID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Errorf("%d windows left, want only the new one", left)
+	}
+}
+
+func TestInactiveSiteCountsNothing(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE sites SET state = 'pending' WHERE site_id = $1`, site.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.api.RecordVisit(t.Context(), site, []byte("ann")); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("pending site: error = %v, want %v", err, visits.ErrUnknownSite)
+	}
+	db.wantCounts(t, site, 0, 0)
+
+	missing := visits.Site{ID: "test-missing", WindowMinutes: 60}
+	if _, err := db.api.RecordVisit(t.Context(), missing, []byte("ann")); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
+	}
+}
+
+func TestActiveSites(t *testing.T) {
+	db := openTestDB(t)
+	active, pending := db.addSite(t), db.addSite(t)
+	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE sites SET state = 'pending' WHERE site_id = $1`, pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := db.api.ActiveSites(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]visits.Site{}
+	for _, site := range sites {
+		found[site.ID] = site
+	}
+	if found[active.ID] != active {
+		t.Errorf("active site = %+v, want %+v", found[active.ID], active)
+	}
+	if _, ok := found[pending.ID]; ok {
+		t.Error("pending site is listed as active")
+	}
+}
+
+func TestAddOwnSiteRefusesDuplicate(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	err := db.owner.AddOwnSite(t.Context(), site.ID, site.Origin, visits.Settings{RefreshSeconds: 30, WindowMinutes: 60})
+	if !errors.Is(err, ErrSiteExists) {
+		t.Errorf("error = %v, want %v", err, ErrSiteExists)
+	}
+}
+
+func TestAPIAccountRights(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	for _, sql := range []string{
+		`CREATE TABLE hack (id int)`,
+		`ALTER TABLE sites ADD COLUMN hack int`,
+		`DROP TABLE visitor_windows`,
+		`INSERT INTO sites (site_id, origin, state) VALUES ('hack', 'https://example.com', 'active')`,
+		`UPDATE sites SET origin = 'https://evil.example' WHERE site_id = '` + site.ID + `'`,
+		`DELETE FROM sites WHERE site_id = '` + site.ID + `'`,
+	} {
+		_, err := db.api.pool.Exec(t.Context(), sql)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" { // insufficient_privilege
+			t.Errorf("%s: error = %v, want permission denied", sql, err)
+		}
+	}
+}

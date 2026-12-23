@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: Visitor Counter Service
+  version: 0.1.0
+  description: Counts total views and unique visitors for websites that have no backend.
+servers:
+  - url: https://visitor-counter-service.vercel.app
+paths:
+  /v1/sites/{siteId}/visits:
+    post:
+      operationId: recordVisit
+      summary: Record a page load and return the new totals
+      description: >
+        Call this once when a page loads. The browser sends the Origin header itself, and it must match
+        the origin registered for the site. A repeated call counts as another view.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+      responses:
+        "200":
+          description: The visit was counted
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Totals" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /health:
+    get:
+      operationId: health
+      summary: Check that the service can reach its database
+      responses:
+        "200":
+          description: Working
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+        "503":
+          description: The database cannot be reached
+          content:
+            text/plain:
+              schema: { type: string, const: unavailable }
+components:
+  parameters:
+    SiteId:
+      name: siteId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+      example: portfolio
+  responses:
+    Error:
+      description: The request was refused or failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Totals:
+      type: object
+      required: [siteId, totalViews, uniqueVisitors, refreshSeconds, windowMinutes]
+      properties:
+        siteId: { type: string, example: portfolio }
+        totalViews: { type: integer, minimum: 0, example: 1240 }
+        uniqueVisitors: { type: integer, minimum: 0, example: 310 }
+        refreshSeconds:
+          type: integer
+          description: How often an open page should fetch the totals again. 0 means never.
+          example: 30
+        windowMinutes:
+          type: integer
+          description: How long before the same visitor counts as unique again.
+          example: 60
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum:
+            - bad_request # 400: unknown URL parameter or unreadable body
+            - origin_not_allowed # 403: not the site's registered origin
+            - unknown_site # 404: no active site has this ID
+            - body_too_large # 413: body over 2 KB
+            - internal # 500: the service failed; the visit may not have been counted

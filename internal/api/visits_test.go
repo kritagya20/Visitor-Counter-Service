@@ -1,0 +1,124 @@
+package api
+
+import (
+	"bytes"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
+)
+
+const testOrigin = "https://example.com"
+
+// visitRequest builds a valid visit, which each test then changes.
+func visitRequest(target, body string) *http.Request {
+	r := httptest.NewRequest("POST", target, strings.NewReader(body))
+	r.Header.Set("Origin", testOrigin)
+	r.Header.Set(ipHeader, "203.0.113.7")
+	r.Header.Set("User-Agent", "Firefox")
+	return r
+}
+
+func TestRecordVisit(t *testing.T) {
+	const path = "/v1/sites/portfolio/visits"
+	dbErr := errors.New("secret detail")
+	tests := []struct {
+		name         string
+		target, body string
+		change       func(*http.Request)
+		loadErr      error
+		recordErr    error
+		wantStatus   int
+		wantBody     string
+		wantVisits   int
+		wantLoads    int
+	}{
+		{name: "counted", target: path, wantStatus: 200, wantVisits: 1, wantLoads: 1,
+			wantBody: `{"siteId":"portfolio","totalViews":5,"uniqueVisitors":2,"refreshSeconds":30,"windowMinutes":60}`},
+		{name: "largest body", target: path, body: strings.Repeat("a", 2048), wantStatus: 200, wantVisits: 1, wantLoads: 1},
+		{name: "body too large", target: path, body: strings.Repeat("a", 2049), wantStatus: 413, wantBody: `{"error":"body_too_large"}`},
+		{name: "unknown parameter", target: path + "?a=1", wantStatus: 400, wantBody: `{"error":"bad_request"}`},
+		{name: "malformed site", target: "/v1/sites/Bad_ID/visits", wantStatus: 404, wantBody: `{"error":"unknown_site"}`},
+		{name: "unknown site", target: "/v1/sites/other/visits", wantStatus: 404, wantBody: `{"error":"unknown_site"}`, wantLoads: 1},
+		{name: "other origin", target: path, change: func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
+			wantStatus: 403, wantBody: `{"error":"origin_not_allowed"}`, wantLoads: 1},
+		{name: "no origin", target: path, change: func(r *http.Request) { r.Header.Del("Origin") },
+			wantStatus: 403, wantBody: `{"error":"origin_not_allowed"}`, wantLoads: 1},
+		{name: "no IP header", target: path, change: func(r *http.Request) { r.Header.Del(ipHeader) },
+			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "two IP headers", target: path, change: func(r *http.Request) { r.Header.Add(ipHeader, "203.0.113.8") },
+			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "bad IP header", target: path, change: func(r *http.Request) { r.Header.Set(ipHeader, "203.0.113.7, 203.0.113.8") },
+			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "sites cannot be loaded", target: path, loadErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "visit cannot be saved", target: path, recordErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantVisits: 1, wantLoads: 1},
+		{name: "site removed meanwhile", target: path, recordErr: visits.ErrUnknownSite, wantStatus: 404, wantBody: `{"error":"unknown_site"}`, wantVisits: 1, wantLoads: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakeDB{loadErr: tt.loadErr, recordErr: tt.recordErr}
+			r := visitRequest(tt.target, tt.body)
+			if tt.change != nil {
+				tt.change(r)
+			}
+			var logs bytes.Buffer
+			rec := httptest.NewRecorder()
+			New(db, []byte("key"), slog.New(slog.NewJSONHandler(&logs, nil))).ServeHTTP(rec, r)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); tt.wantBody != "" && got != tt.wantBody {
+				t.Errorf("body = %s, want %s", got, tt.wantBody)
+			}
+			if len(db.visitors) != tt.wantVisits || db.loads != tt.wantLoads {
+				t.Errorf("visits = %d, loads = %d, want %d and %d", len(db.visitors), db.loads, tt.wantVisits, tt.wantLoads)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" && got != testOrigin {
+				t.Errorf("Access-Control-Allow-Origin = %q", got)
+			}
+			if tt.wantStatus == 200 && rec.Header().Get("Access-Control-Allow-Origin") != testOrigin {
+				t.Error("the site's own page cannot read the response")
+			}
+			if strings.Contains(logs.String(), "203.0.113") {
+				t.Errorf("log contains an IP address: %s", &logs)
+			}
+			if (tt.wantStatus == 500) != strings.Contains(logs.String(), "ERROR") {
+				t.Errorf("status %d logged: %s", tt.wantStatus, &logs)
+			}
+		})
+	}
+}
+
+func TestVisitorIdentityIgnoresForgedHeaders(t *testing.T) {
+	db := &fakeDB{}
+	h := New(db, []byte("key"), slog.New(slog.DiscardHandler))
+	send := func(change func(*http.Request)) {
+		r := visitRequest("/v1/sites/portfolio/visits", "")
+		change(r)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	send(func(*http.Request) {})
+	send(func(r *http.Request) {
+		r.Header.Set("X-Forwarded-For", "198.51.100.1")
+		r.Header.Set("X-Real-Ip", "198.51.100.1")
+	})
+	send(func(r *http.Request) { r.Header.Set("User-Agent", "Chrome") })
+
+	if len(db.visitors) != 3 {
+		t.Fatalf("visits = %d, want 3", len(db.visitors))
+	}
+	if !bytes.Equal(db.visitors[0], db.visitors[1]) {
+		t.Error("a forged address header changed the visitor")
+	}
+	if bytes.Equal(db.visitors[0], db.visitors[2]) {
+		t.Error("another browser is the same visitor")
+	}
+}

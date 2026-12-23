@@ -7,17 +7,31 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
-// fakeDB returns a fixed result and counts how often it was asked.
+// fakeDB returns fixed results and remembers what it was asked.
 type fakeDB struct {
-	err   error
-	pings int
+	err, loadErr, recordErr error
+	pings, loads            int
+	visitors                [][]byte
 }
 
 func (f *fakeDB) Ping(context.Context) error {
 	f.pings++
 	return f.err
+}
+
+func (f *fakeDB) ActiveSites(context.Context) ([]visits.Site, error) {
+	f.loads++
+	return []visits.Site{{ID: "portfolio", Origin: testOrigin, WindowMinutes: 60}}, f.loadErr
+}
+
+func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitorHash []byte) (store.Totals, error) {
+	f.visitors = append(f.visitors, visitorHash)
+	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.recordErr
 }
 
 func TestRoutes(t *testing.T) {
@@ -39,7 +53,7 @@ func TestRoutes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := &fakeDB{err: tt.dbErr}
 			rec := httptest.NewRecorder()
-			New(db, slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest(tt.method, tt.target, nil))
+			New(db, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest(tt.method, tt.target, nil))
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)

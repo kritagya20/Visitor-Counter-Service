@@ -1,0 +1,118 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
+)
+
+// maxBody is the largest request body, in bytes.
+const maxBody = 2 << 10
+
+// ipHeader is set by Vercel, which overwrites any value the client sends.
+const ipHeader = "X-Vercel-Forwarded-For"
+
+// totalsResponse is the body sent with a site's totals.
+type totalsResponse struct {
+	SiteID         string `json:"siteId"`
+	TotalViews     int64  `json:"totalViews"`
+	UniqueVisitors int64  `json:"uniqueVisitors"`
+	RefreshSeconds int    `json:"refreshSeconds"`
+	WindowMinutes  int    `json:"windowMinutes"`
+}
+
+// recordVisit counts one page load. The checks that need no database come first.
+func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	siteID := r.PathValue("siteId")
+	if !visits.ValidSiteID(siteID) {
+		writeError(w, http.StatusNotFound, "unknown_site")
+		return
+	}
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBody)); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+
+	site, err := h.sites.Find(r.Context(), siteID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	// This stops other websites. Scripts can fake an origin.
+	if r.Header.Get("Origin") != site.Origin {
+		writeError(w, http.StatusForbidden, "origin_not_allowed")
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", site.Origin)
+
+	ip, err := clientIP(r)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	totals, err := h.db.RecordVisit(r.Context(), site, visits.VisitorHash(h.hashKey, site.ID, ip, r.UserAgent()))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, totalsResponse{
+		SiteID:         site.ID,
+		TotalViews:     totals.TotalViews,
+		UniqueVisitors: totals.UniqueVisitors,
+		RefreshSeconds: totals.RefreshSeconds,
+		WindowMinutes:  totals.WindowMinutes,
+	})
+}
+
+// clientIP reads the visitor's address, and refuses to guess when the host did not send exactly one.
+func clientIP(r *http.Request) (netip.Addr, error) {
+	values := r.Header.Values(ipHeader)
+	if len(values) != 1 {
+		return netip.Addr{}, fmt.Errorf("want one %s header, got %d", ipHeader, len(values))
+	}
+	ip, err := netip.ParseAddr(values[0])
+	if err != nil {
+		// The parse error quotes the address, which must stay out of the logs.
+		return netip.Addr{}, fmt.Errorf("%s is not an IP address", ipHeader)
+	}
+	return ip, nil
+}
+
+// fail turns an error into a response, and logs it when the service is at fault.
+func (h *handler) fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, visits.ErrUnknownSite) {
+		writeError(w, http.StatusNotFound, "unknown_site")
+		return
+	}
+	h.logger.Error("request failed", "err", err)
+	writeError(w, http.StatusInternalServerError, "internal")
+}
+
+// writeError sends one of the error codes listed in openapi.yaml.
+func writeError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+// writeJSON sends a response that is never cached.
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	// The allowed origin differs per site, so caches must keep the answers apart.
+	w.Header().Set("Vary", "Origin")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body) // nothing useful to do if the client hung up
+}

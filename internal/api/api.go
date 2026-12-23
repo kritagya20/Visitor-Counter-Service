@@ -6,28 +6,45 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
-// pingTimeout leaves time for a sleeping database to wake.
-const pingTimeout = 5 * time.Second
+// dbTimeout leaves time for a sleeping database to wake.
+const dbTimeout = 5 * time.Second
 
 // Database is what the API needs from the store.
 type Database interface {
 	Ping(ctx context.Context) error
+	ActiveSites(ctx context.Context) ([]visits.Site, error)
+	RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (store.Totals, error)
 }
 
 // handler carries what the routes share.
 type handler struct {
-	db     Database
-	logger *slog.Logger
+	db      Database
+	sites   *visits.SiteCache
+	hashKey []byte
+	logger  *slog.Logger
 }
 
 // New connects each path to its handler.
-func New(db Database, logger *slog.Logger) http.Handler {
-	h := &handler{db: db, logger: logger}
+func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
+	h := &handler{db: db, sites: visits.NewSiteCache(db.ActiveSites), hashKey: hashKey, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
-	return mux
+	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
+	return withTimeout(mux)
+}
+
+// withTimeout gives every request a time limit, so none waits on the database for long.
+func withTimeout(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), dbTimeout)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // health reports whether the service can reach its database.
@@ -38,9 +55,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)
-	defer cancel()
-	if err := h.db.Ping(ctx); err != nil {
+	if err := h.db.Ping(r.Context()); err != nil {
 		h.logger.Error("health check failed", "err", err)
 		writeText(w, http.StatusServiceUnavailable, "no-store", "unavailable")
 		return

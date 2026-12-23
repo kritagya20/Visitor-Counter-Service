@@ -47,7 +47,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Port),
-		Handler: api.New(db, logger),
+		Handler: api.New(db, cfg.VisitorHashKey, logger),
 		// Every wait has a limit, so slow clients cannot hold the server.
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
