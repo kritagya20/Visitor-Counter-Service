@@ -4,7 +4,7 @@ A small Go API that counts total views and unique visitors for websites that hav
 
 Static sites have nowhere to store a visitor count. This service gives them one: the site sends a request when a page loads, and the API returns the updated totals to display. It sets no cookies and never stores IP addresses.
 
-It powers the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and other projects can read its public totals. Each site's analytics are private to its owner unless they choose to open them.
+It powers the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and other projects can read its public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
 ## Contents
 
@@ -13,7 +13,7 @@ It powers the counter at the bottom of [my portfolio](https://kritagya20.github.
 - [Getting started](#getting-started)
 - [Usage](#usage)
 - [API](#api)
-- [Site ownership and read keys](#site-ownership-and-read-keys)
+- [Access and site ownership](#access-and-site-ownership)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
 - [Privacy and security](#privacy-and-security)
@@ -188,7 +188,18 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 
 Each network address can make 30 visit requests and 60 read requests a minute. Public responses are cached for 15 seconds, so totals can be slightly behind. Private analytics are never cached.
 
-## Site ownership and read keys
+## Access and site ownership
+
+The service has no sign-in, sign-up or user accounts. What someone can do depends on their role:
+
+| Role | How they get access | What they can do |
+| --- | --- | --- |
+| Visitor | Nothing needed | Be counted and see the totals |
+| Public | Nothing needed | Read any verified site's totals, and analytics that an owner has made public |
+| Site owner | A read key, sent with each request | Read their own site's private analytics |
+| Operator | The admin command, which needs `ADMIN_DATABASE_URL` | Add, verify, pause and remove sites; change settings; issue and cancel keys |
+
+### Adding a site
 
 A site ID is visible in the page source, so it does not prove ownership. The operator, who runs the deployment, adds each site:
 
@@ -198,6 +209,8 @@ A site ID is visible in the page source, so it does not prove ownership. The ope
 4. The operator sends the owner a read key through a private channel.
 
 The operator's own sites skip the code.
+
+### Read keys
 
 A read key works for one site and can only read. It is shown once, and the database keeps only its hash. A cancelled key stops working immediately, and ownership is checked again before a replacement is issued.
 
@@ -310,7 +323,7 @@ To deploy your own copy, set `DATABASE_URL` and `VISITOR_HASH_KEY` in your Verce
 
 - **Counts are estimates.** Two people on one network with identical browsers count as one visitor, and one person on two devices counts as two.
 - **Counts cover the whole site.** There are no per-page counts.
-- **There is no dashboard or signup.** The operator verifies and manages the sites.
+- **There is no dashboard, sign-in or sign-up.** Site owners ask the operator to add their site or change its settings.
 - **A determined attacker can inflate the count** by using many IP addresses.
 - **Shared networks can be undercounted.** Many people behind one mobile or office address share its traffic caps.
 
