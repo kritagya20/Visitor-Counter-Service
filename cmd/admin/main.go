@@ -1,0 +1,100 @@
+// Command admin manages the sites that the service counts.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/config"
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
+)
+
+const usage = `Manage the sites that the service counts. Needs ADMIN_DATABASE_URL.
+
+Commands:
+  add-own-site   Add a site that you own, without an ownership check
+
+Run "admin <command> -h" to see a command's options.
+`
+
+// commandTimeout stops a command that cannot reach the database.
+const commandTimeout = 30 * time.Second
+
+// main runs one command and reports any error.
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+
+	err := run(ctx, os.Args[1:], os.Stdout)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "admin:", err)
+		os.Exit(1)
+	}
+}
+
+// run picks the command named by the first argument.
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	if args[0] == "add-own-site" {
+		return addOwnSite(ctx, args[1:], out)
+	}
+	return fmt.Errorf("unknown command %q; run with -h for help", args[0])
+}
+
+// addOwnSite checks the options and creates an active site.
+func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("add-own-site", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID: lower-case letters, digits and dashes")
+	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
+	var settings visits.Settings
+	flags.IntVar(&settings.RefreshSeconds, "refresh", 30, "refresh interval in seconds: 0 for off, or 15 to 300")
+	flags.IntVar(&settings.WindowMinutes, "window", 60, "counting window in minutes: 15 to 1440")
+	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if !visits.ValidSiteID(*id) {
+		return fmt.Errorf("-id %q must be 1 to 63 lower-case letters, digits or dashes, and not start with a dash", *id)
+	}
+	origin, err := visits.ParseOrigin(*rawOrigin)
+	if err != nil {
+		return err
+	}
+	if err := settings.Check(); err != nil {
+		return err
+	}
+
+	databaseURL, err := config.LoadAdminDatabaseURL()
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.AddOwnSite(ctx, *id, origin, settings); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
+	return nil
+}
