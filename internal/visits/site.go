@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,10 @@ func (s Settings) Check() error {
 	return nil
 }
 
+// domainPattern allows only names that browsers send unchanged, apart from upper case. The last part
+// starts with a letter, which leaves out IP addresses, because browsers rewrite some of them.
+var domainPattern = regexp.MustCompile(`^([A-Za-z0-9_-]+\.)*[A-Za-z][A-Za-z0-9-]*$`)
+
 // ParseOrigin returns an origin the way browsers send it, and refuses anything more than scheme and host.
 func ParseOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)
@@ -59,7 +64,24 @@ func ParseOrigin(raw string) (string, error) {
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("origin %q must be only scheme and host, like https://example.com", raw)
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host), nil
+	if !domainPattern.MatchString(u.Hostname()) {
+		return "", fmt.Errorf("origin %q must use a domain name in plain ASCII letters (the xn-- form of an international name), "+
+			"not an IP address, and without a dot at the end", raw)
+	}
+
+	origin := strings.ToLower(u.Scheme + "://" + u.Hostname())
+	if u.Port() == "" {
+		return origin, nil
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 {
+		return "", fmt.Errorf("origin %q must have a port from 1 to 65535, or none", raw)
+	}
+	// Browsers leave out the usual port, so an origin saved with it would never match.
+	if (u.Scheme == "https" && port == 443) || (u.Scheme == "http" && port == 80) {
+		return origin, nil
+	}
+	return fmt.Sprintf("%s:%d", origin, port), nil
 }
 
 // siteCacheLife is how long a change to a site can take to be noticed.

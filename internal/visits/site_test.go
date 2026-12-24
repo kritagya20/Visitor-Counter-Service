@@ -56,6 +56,56 @@ func TestParseOrigin(t *testing.T) {
 	}
 }
 
+// A browser leaves out the default port and writes the host in ASCII. An origin saved in any
+// other form never matches, so the site would silently count nothing.
+func TestParseOriginGivesWhatBrowsersSend(t *testing.T) {
+	for in, browser := range map[string]string{
+		"https://example.com:8443":    "https://example.com:8443",
+		"https://example.com:443":     "https://example.com",
+		"https://example.com:":        "https://example.com",
+		"http://localhost:80":         "http://localhost",
+		"https://b\u00fccher.example": "https://xn--bcher-kva.example",
+	} {
+		// Refusing the input is fine too, because the operator then sees the problem.
+		if got, err := ParseOrigin(in); err == nil && got != browser {
+			t.Errorf("ParseOrigin(%q) = %q, but a browser sends %q", in, got, browser)
+		}
+	}
+}
+
+func TestParseOriginNormalizesPort(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://example.com:443":    "https://example.com",
+		"https://example.com:0443":   "https://example.com",
+		"https://example.com:":       "https://example.com",
+		"https://example.com:80":     "https://example.com:80",
+		"https://example.com:08443":  "https://example.com:8443",
+		"https://example.com:65535":  "https://example.com:65535",
+		"http://localhost:80":        "http://localhost",
+		"http://localhost:443":       "http://localhost:443",
+		"https://xn--bcher-kva.com/": "https://xn--bcher-kva.com",
+		"https://my_site.a-b.dev":    "https://my_site.a-b.dev",
+	} {
+		if got, err := ParseOrigin(in); err != nil || got != want {
+			t.Errorf("ParseOrigin(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestParseOriginRefusesHostsBrowsersRewrite(t *testing.T) {
+	for _, in := range []string{
+		"https://b\u00fccher.example", "https://b%C3%BCcher.example",
+		"https://\u0130.example", // lower case turns this letter into a plain i, which is another site
+		"https://203.0.113.7", "https://0x7f.1", "https://2130706433", "https://[2001:db8::1]", "https://[::1]:8443",
+		"https://example.com.", "https://.example.com", "https://a..example", "https://a,b.example",
+		"https://example.com:0", "https://example.com:65536", "https://example.com:99999999999999999999",
+	} {
+		if got, err := ParseOrigin(in); err == nil {
+			t.Errorf("ParseOrigin(%q) accepted as %q", in, got)
+		}
+	}
+}
+
 func TestSiteCache(t *testing.T) {
 	now := time.Now()
 	loads := 0
