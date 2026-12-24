@@ -46,8 +46,8 @@ func TestRoutes(t *testing.T) {
 		{"healthy", "GET", "/health", nil, http.StatusOK, "ok", cached, 1},
 		{"database down hides the cause", "GET", "/health", errors.New("secret detail"), http.StatusServiceUnavailable, "unavailable", "no-store", 1},
 		{"unknown parameter skips the database", "GET", "/health?x=1", nil, http.StatusBadRequest, "bad request", "no-store", 0},
-		{"wrong method", "POST", "/health", nil, http.StatusMethodNotAllowed, "Method Not Allowed\n", "", 0},
-		{"unknown path", "GET", "/nothing", nil, http.StatusNotFound, "404 page not found\n", "", 0},
+		{"wrong method", "POST", "/health", nil, http.StatusMethodNotAllowed, "Method Not Allowed\n", "no-store", 0},
+		{"unknown path", "GET", "/nothing", nil, http.StatusNotFound, "404 page not found\n", "no-store", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,6 +66,30 @@ func TestRoutes(t *testing.T) {
 			}
 			if db.pings != tt.wantPings {
 				t.Errorf("pings = %d, want %d", db.pings, tt.wantPings)
+			}
+		})
+	}
+}
+
+func TestRouterAnswersAreNotCached(t *testing.T) {
+	for _, tt := range []struct {
+		name, method, target string
+		wantStatus           int
+		wantAllow            string
+	}{
+		{"unknown path", "GET", "/nothing", 404, ""},
+		{"wrong method on health", "POST", "/health", 405, "GET, HEAD"},
+		{"wrong method on visits", "GET", "/v1/sites/portfolio/visits", 405, "POST"},
+		{"untidy path", "GET", "//health", 307, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			New(&fakeDB{}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest(tt.method, "http://localhost"+tt.target, nil))
+			if rec.Code != tt.wantStatus || rec.Header().Get("Allow") != tt.wantAllow {
+				t.Errorf("status = %d, Allow = %q, want %d and %q", rec.Code, rec.Header().Get("Allow"), tt.wantStatus, tt.wantAllow)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
 			}
 		})
 	}

@@ -34,7 +34,7 @@ func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
-	return withTimeout(withLogging(logger, mux))
+	return withTimeout(withoutCaching(withLogging(logger, mux)))
 }
 
 // withTimeout gives every request a time limit, so none waits on the database for long.
@@ -43,6 +43,14 @@ func withTimeout(next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), dbTimeout)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// withoutCaching covers the answers that the router writes itself, such as 404. Handlers set their own value.
+func withoutCaching(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
 	})
 }
 
