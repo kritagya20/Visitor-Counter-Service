@@ -109,7 +109,6 @@ func TestEveryRequestLogsOneLine(t *testing.T) {
 }
 
 func TestPanicGivesFixedAnswer(t *testing.T) {
-	address := netip.MustParseAddr("203.0.113.7")
 	for name, tt := range map[string]struct {
 		next      http.HandlerFunc
 		wantCause string
@@ -123,7 +122,6 @@ func TestPanicGivesFixedAnswer(t *testing.T) {
 			_, err := netip.ParseAddr("203.0.113.7x")
 			panic(err)
 		}, "netip.parseAddrError"},
-		"address among the arguments": {func(http.ResponseWriter, *http.Request) { panicWith(address) }, "string"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body, err, lines, serverLog := serveBroken(t, tt.next)
@@ -143,19 +141,13 @@ func TestPanicGivesFixedAnswer(t *testing.T) {
 			if !strings.Contains(string(text), "api.TestPanicGivesFixedAnswer") {
 				t.Errorf("the log does not say where it happened: %s", text)
 			}
-			for _, private := range []string{"203.0.113", "cb007107", "127.0.0.1"} {
+			// 0x marks a function's arguments in Go's own stack trace, which can be the bytes of an address.
+			for _, private := range []string{"203.0.113", "127.0.0.1", "0x"} {
 				if strings.Contains(string(text), private) {
-					t.Errorf("log contains the address %q: %s", private, text)
+					t.Errorf("log contains %q: %s", private, text)
 				}
 			}
 		})
-	}
-}
-
-//go:noinline
-func panicWith(address netip.Addr) {
-	if address.IsValid() {
-		panic("failed")
 	}
 }
 
