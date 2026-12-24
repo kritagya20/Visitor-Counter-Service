@@ -353,7 +353,19 @@ The API is designed to run on [Vercel](https://vercel.com/docs/functions/runtime
 
 GitHub Actions checks formatting, `go vet`, migrations and tests on every pull request and on `main`, and scans for leaked secrets and vulnerable packages. *Planned:* a daily job that warns about unusual traffic, and a merge to `main` that applies the migrations, deploys the API and then checks the live summary endpoint.
 
-To deploy your own copy, set `DATABASE_URL` and `VISITOR_HASH_KEY` in your Vercel project, run the migrations with `ADMIN_DATABASE_URL`, add a Vercel firewall rate-limiting rule and register your site. The API is a standard Go server, so it can also run on other hosts.
+To deploy your own copy:
+
+1. Run the migrations with `ADMIN_DATABASE_URL`, as in [Getting started](#getting-started). They create the account `counter_api`, which can record visits but cannot change the schema.
+2. That account cannot log in yet. As the owner of the database, allow it and choose a long random password:
+
+   ```sql
+   ALTER ROLE counter_api LOGIN PASSWORD 'your-long-random-password';
+   ```
+
+3. In your Vercel project, set `VISITOR_HASH_KEY`, and set `DATABASE_URL` with the user `counter_api` and that password. Never use the owner's account here, because the API would then be able to change or delete everything.
+4. Add a Vercel firewall rate-limiting rule and register your site.
+
+The API is a standard Go server, so it can also run on other hosts.
 
 ## Limitations
 
