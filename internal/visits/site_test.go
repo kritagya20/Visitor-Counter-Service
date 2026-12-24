@@ -140,3 +140,42 @@ func TestSiteCache(t *testing.T) {
 	loadErr = nil
 	find("two", nil)
 }
+
+// Requests share one query, but a request that waits for it must still end at its own time limit.
+func TestSiteCacheWaitEndsWithRequest(t *testing.T) {
+	loading, finish := make(chan struct{}), make(chan struct{})
+	loads := 0
+	cache := NewSiteCache(func(context.Context) ([]Site, error) {
+		loads++
+		close(loading)
+		<-finish
+		return []Site{{ID: "one"}}, nil
+	})
+	first := make(chan error, 1)
+	go func() {
+		_, err := cache.Find(t.Context(), "one")
+		first <- err
+	}()
+	<-loading
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	second := make(chan error, 1)
+	go func() {
+		_, err := cache.Find(ctx, "one")
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("waiting request got %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the request kept waiting after its time was up")
+	}
+
+	close(finish)
+	if err := <-first; err != nil || loads != 1 {
+		t.Errorf("first request got %v after %d loads, want no error after 1", err, loads)
+	}
+}

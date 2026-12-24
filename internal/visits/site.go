@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -92,21 +91,26 @@ type SiteCache struct {
 	load func(context.Context) ([]Site, error)
 	now  func() time.Time
 
-	mu      sync.Mutex
+	busy    chan struct{} // holds one value while a request uses the fields below
 	sites   map[string]Site
 	expires time.Time
 }
 
 // NewSiteCache returns an empty cache that fills itself with load.
 func NewSiteCache(load func(context.Context) ([]Site, error)) *SiteCache {
-	return &SiteCache{load: load, now: time.Now}
+	return &SiteCache{load: load, now: time.Now, busy: make(chan struct{}, 1)}
 }
 
 // Find returns an active site, or ErrUnknownSite.
 func (c *SiteCache) Find(ctx context.Context, id string) (Site, error) {
-	// Holding the lock while loading means one query, however many requests are waiting.
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// Taking turns while loading means one query, however many requests are waiting. Waiting for a
+	// mutex would ignore the request's time limit.
+	select {
+	case c.busy <- struct{}{}:
+		defer func() { <-c.busy }()
+	case <-ctx.Done():
+		return Site{}, fmt.Errorf("wait for sites: %w", ctx.Err())
+	}
 
 	if !c.now().Before(c.expires) {
 		sites, err := c.load(ctx)
