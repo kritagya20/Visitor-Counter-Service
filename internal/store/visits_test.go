@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -263,6 +264,23 @@ func TestAPIAccountRights(t *testing.T) {
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "42501" { // insufficient_privilege
 			t.Errorf("%s: error = %v, want permission denied", sql, err)
+		}
+	}
+}
+
+// These limits come from the migrations and apply when the API's account logs in.
+func TestAPIAccountLimits(t *testing.T) {
+	db := openTestDB(t)
+	var settings []string
+	if err := db.owner.pool.QueryRow(t.Context(), `SELECT rolconfig FROM pg_roles WHERE rolname = 'counter_api'`).Scan(&settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"lock_timeout=3s",                        // a visit gives up waiting for a row
+		"idle_in_transaction_session_timeout=5s", // a transaction whose client vanished gives its rows back
+	} {
+		if !slices.Contains(settings, want) {
+			t.Errorf("counter_api has %v, want %s", settings, want)
 		}
 	}
 }
