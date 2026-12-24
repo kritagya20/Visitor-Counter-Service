@@ -26,16 +26,15 @@ type handler struct {
 	db      Database
 	sites   *visits.SiteCache
 	hashKey []byte
-	logger  *slog.Logger
 }
 
 // New connects each path to its handler.
 func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
-	h := &handler{db: db, sites: visits.NewSiteCache(db.ActiveSites), hashKey: hashKey, logger: logger}
+	h := &handler{db: db, sites: visits.NewSiteCache(db.ActiveSites), hashKey: hashKey}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
-	return withTimeout(mux)
+	return withTimeout(withLogging(logger, mux))
 }
 
 // withTimeout gives every request a time limit, so none waits on the database for long.
@@ -56,7 +55,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.db.Ping(r.Context()); err != nil {
-		h.logger.Error("health check failed", "err", err)
+		requestLogger(r).Error("health check failed", "err", err)
 		writeText(w, http.StatusServiceUnavailable, "no-store", "unavailable")
 		return
 	}

@@ -40,6 +40,7 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBody)); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
+			w.Header().Set("Connection", "close") // otherwise the server reads the rest of the body
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large")
 			return
 		}
@@ -49,7 +50,7 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 
 	site, err := h.sites.Find(r.Context(), siteID)
 	if err != nil {
-		h.fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	// This stops other websites. Scripts can fake an origin.
@@ -61,12 +62,12 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 
 	ip, err := clientIP(r)
 	if err != nil {
-		h.fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	totals, err := h.db.RecordVisit(r.Context(), site, visits.VisitorHash(h.hashKey, site.ID, ip, r.UserAgent()))
 	if err != nil {
-		h.fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, totalsResponse{
@@ -93,12 +94,12 @@ func clientIP(r *http.Request) (netip.Addr, error) {
 }
 
 // fail turns an error into a response, and logs it when the service is at fault.
-func (h *handler) fail(w http.ResponseWriter, err error) {
+func fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, visits.ErrUnknownSite) {
 		writeError(w, http.StatusNotFound, "unknown_site")
 		return
 	}
-	h.logger.Error("request failed", "err", err)
+	requestLogger(r).Error("request failed", "err", err)
 	writeError(w, http.StatusInternalServerError, "internal")
 }
 

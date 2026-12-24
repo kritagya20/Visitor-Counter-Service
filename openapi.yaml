@@ -44,6 +44,7 @@ paths:
           content:
             text/plain:
               schema: { type: string, const: bad request }
+        "500": { $ref: "#/components/responses/Error" }
         "503":
           description: The database cannot be reached
           content:
