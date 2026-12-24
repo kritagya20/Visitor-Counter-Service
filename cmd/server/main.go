@@ -45,15 +45,7 @@ func run(logger *slog.Logger) error {
 	}
 	defer db.Close()
 
-	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.Port),
-		Handler: api.New(db, cfg.VisitorHashKey, logger),
-		// Every wait has a limit, so slow clients cannot hold the server.
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	srv := newServer(cfg, db, logger)
 
 	// Serve in a goroutine, so this one can wait for the stop signal.
 	serveErr := make(chan error, 1)
@@ -75,4 +67,18 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// newServer sets the port, the time limits and the log of the HTTP server.
+func newServer(cfg config.Config, db api.Database, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Addr:     fmt.Sprintf(":%d", cfg.Port),
+		Handler:  api.New(db, cfg.VisitorHashKey, logger),
+		ErrorLog: api.ServerLog(logger),
+		// Every wait has a limit, so slow clients cannot hold the server.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }

@@ -223,3 +223,41 @@ func TestTooLargeBodyClosesConnection(t *testing.T) {
 		t.Errorf("status = %d, connection closes = %v, want 413 and true", response.StatusCode, response.Close)
 	}
 }
+
+// The leak this prevents: net/http writes "panic serving <client address>" with a stack trace.
+func TestServerLogHidesClientAddress(t *testing.T) {
+	var logs bytes.Buffer
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("private") }))
+	s.Config.ErrorLog = ServerLog(slog.New(slog.NewJSONHandler(&logs, nil)))
+	s.Start()
+	if response, err := s.Client().Get(s.URL); err == nil {
+		_ = response.Body.Close()
+		t.Error("the request succeeded, so nothing was logged")
+	}
+	s.Close()
+
+	lines := logLines(t, logs.String())
+	if len(lines) != 1 || lines[0]["level"] != "ERROR" || lines[0]["detail"] != "http: panic serving" {
+		t.Errorf("log = %s, want one error that stops before the address", &logs)
+	}
+	if strings.Contains(logs.String(), "127.0.0.1") || strings.Contains(logs.String(), "private") {
+		t.Errorf("log contains client data: %s", &logs)
+	}
+}
+
+func TestServerLogKeepsUsefulMessages(t *testing.T) {
+	for message, want := range map[string]string{
+		"http: Accept error: accept tcp [::]:8080: accept: too many open files; retrying in 5ms":      "http: Accept error: accept tcp [::]:8080: accept: too many open files; retrying in 5ms",
+		"http: superfluous response.WriteHeader call from api.health (api.go:58)":                     "http: superfluous response.WriteHeader call from api.health (api.go:58)",
+		"http: panic serving [2001:db8::1]:5555: failed\ngoroutine 7 [running]:":                      "http: panic serving",
+		"http: panic serving [fe80::1%en0]:5555: failed":                                              "http: panic serving",
+		"http: TLS handshake error from 203.0.113.7:5555: EOF":                                        "http: TLS handshake error from",
+		"http2: server connection error from 203.0.113.7:5555: read tcp 10.0.0.1:1->203.0.113.7:5555": "http2: server connection error from",
+	} {
+		var logs bytes.Buffer
+		ServerLog(slog.New(slog.NewJSONHandler(&logs, nil))).Print(message)
+		if lines := logLines(t, logs.String()); len(lines) != 1 || lines[0]["detail"] != want {
+			t.Errorf("%q was logged as %s, want %q", message, &logs, want)
+		}
+	}
+}

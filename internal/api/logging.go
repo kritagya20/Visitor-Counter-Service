@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -89,4 +92,28 @@ func panicStack() []string {
 			return stack
 		}
 	}
+}
+
+// addressPattern finds a client address the way net/http prints it: 203.0.113.7:5555 or [2001:db8::1]:5555.
+var addressPattern = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+|\[[^\]]*\]:\d+`)
+
+// ServerLog returns the log for the HTTP server's own messages, which would otherwise be plain text.
+func ServerLog(logger *slog.Logger) *log.Logger {
+	return log.New(serverLog{logger}, "", 0)
+}
+
+// serverLog writes each message it receives as one JSON line.
+type serverLog struct{ logger *slog.Logger }
+
+func (s serverLog) Write(message []byte) (int, error) {
+	detail := string(message)
+	// Accept errors name only the server's own address, and say why nobody can connect. In any other
+	// message, the text after an address can be a panic and its stack, so it is dropped as well.
+	if !strings.HasPrefix(detail, "http: Accept error: ") {
+		if at := addressPattern.FindStringIndex(detail); at != nil {
+			detail = detail[:at[0]]
+		}
+	}
+	s.logger.Error("http server error", "detail", strings.TrimSpace(detail))
+	return len(message), nil
 }
