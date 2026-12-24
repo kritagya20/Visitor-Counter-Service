@@ -18,3 +18,7 @@
 /admin
 *.test
 *.out
+
+# Claude Code setup and local instructions (kept private, not shared)
+/CLAUDE.md
+/.claude/
