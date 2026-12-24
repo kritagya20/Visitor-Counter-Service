@@ -40,7 +40,7 @@ paths:
             text/plain:
               schema: { type: string, const: ok }
         "400":
-          description: The URL has a parameter, and this endpoint takes none
+          description: The URL has a parameter or an encoded character, and this endpoint takes neither
           content:
             text/plain:
               schema: { type: string, const: bad request }

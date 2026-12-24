@@ -94,3 +94,15 @@ func TestRouterAnswersAreNotCached(t *testing.T) {
 		})
 	}
 }
+
+// Encoded letters would give a cache hundreds of names for the same answer.
+func TestHealthRefusesEncodedPaths(t *testing.T) {
+	for _, target := range []string{"/%68ealth", "/h%65alth", "/healt%68"} {
+		db := &fakeDB{}
+		rec := httptest.NewRecorder()
+		New(db, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" || db.pings != 0 {
+			t.Errorf("%s: status = %d, Cache-Control = %q, pings = %d", target, rec.Code, rec.Header().Get("Cache-Control"), db.pings)
+		}
+	}
+}

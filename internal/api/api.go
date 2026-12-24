@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
@@ -57,8 +58,8 @@ func withoutCaching(next http.Handler) http.Handler {
 
 // health reports whether the service can reach its database.
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
-	// Random parameters would skip the edge cache and keep the free database awake.
-	if r.URL.RawQuery != "" {
+	// Random parameters and encoded letters would skip the edge cache and keep the free database awake.
+	if r.URL.RawQuery != "" || strings.Contains(r.URL.EscapedPath(), "%") {
 		writeText(w, http.StatusBadRequest, "no-store", "bad request")
 		return
 	}
