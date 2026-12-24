@@ -37,10 +37,11 @@ func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
 	return withTimeout(withoutCaching(withLogging(logger, mux)))
 }
 
-// withTimeout gives every request a time limit, so none waits on the database for long.
+// withTimeout gives every request a time limit, so none waits on the database for long. The limit replaces
+// the client's own cancelling, because a page load counts even if the visitor leaves before the answer.
 func withTimeout(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), dbTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), dbTimeout)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

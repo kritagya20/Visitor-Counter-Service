@@ -2,13 +2,17 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
@@ -120,5 +124,65 @@ func TestVisitorIdentityIgnoresForgedHeaders(t *testing.T) {
 	}
 	if bytes.Equal(db.visitors[0], db.visitors[2]) {
 		t.Error("another browser is the same visitor")
+	}
+}
+
+// slowDB waits in the middle of a visit until the test lets it go on.
+type slowDB struct {
+	fakeDB
+	started, resume chan struct{}
+	limit           time.Duration
+}
+
+func (s *slowDB) RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (store.Totals, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		s.limit = time.Until(deadline)
+	}
+	close(s.started)
+	<-s.resume
+	if ctx.Err() != nil {
+		return store.Totals{}, ctx.Err()
+	}
+	return s.fakeDB.RecordVisit(ctx, site, visitorHash)
+}
+
+func TestVisitCountsWhenVisitorLeaves(t *testing.T) {
+	db := &slowDB{started: make(chan struct{}), resume: make(chan struct{})}
+	var logs, serverLog bytes.Buffer
+	h := New(db, []byte("key"), slog.New(slog.NewJSONHandler(&logs, nil)))
+	left := make(chan struct{})
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		context.AfterFunc(r.Context(), func() { close(left) }) // the server noticed that the client is gone
+		h.ServeHTTP(w, r)
+	}))
+	s.Config.ErrorLog = log.New(&serverLog, "", 0)
+	s.Start()
+
+	ctx, leave := context.WithCancel(t.Context())
+	r := visitRequest(s.URL+"/v1/sites/portfolio/visits", "").WithContext(ctx)
+	r.RequestURI = "" // a client may not set it
+	go func() {
+		<-db.started
+		leave()
+		<-left
+		close(db.resume)
+	}()
+	if response, err := s.Client().Do(r); err == nil {
+		_ = response.Body.Close()
+		t.Error("the client got an answer, so it never left")
+	}
+	s.Close() // waits for the visit to finish
+
+	if len(db.visitors) != 1 {
+		t.Errorf("visits = %d, want 1", len(db.visitors))
+	}
+	if db.limit <= 0 || db.limit > dbTimeout {
+		t.Errorf("the visit had %v left, want at most %v", db.limit, dbTimeout)
+	}
+	if lines := logLines(t, logs.String()); len(lines) != 1 || lines[0]["level"] != "INFO" || lines[0]["status"] != 200.0 {
+		t.Errorf("log = %s, want one normal line", &logs)
+	}
+	if serverLog.Len() > 0 {
+		t.Errorf("the server logged: %s", &serverLog)
 	}
 }
