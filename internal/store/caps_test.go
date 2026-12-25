@@ -198,8 +198,8 @@ func TestExpiredLimitsAreRemovedInBatches(t *testing.T) {
 	db.setClock(t, noon)
 	site := db.addSite(t)
 	if _, err := db.owner.pool.Exec(t.Context(), `
-		INSERT INTO traffic_limits SELECT convert_to('old ' || i, 'UTF8'), 'reads_minute', 1, $1::timestamptz - make_interval(secs => i)
-		FROM generate_series(0, 249) i`, noon); err != nil { // the last one ends at this very moment
+		INSERT INTO traffic_limits SELECT convert_to('old ' || i, 'UTF8'), 'reads_minute', 1, $1::timestamptz - make_interval(mins => 1, secs => i)
+		FROM generate_series(0, 249) i`, noon); err != nil { // the last one ended exactly a minute ago
 		t.Fatal(err)
 	}
 	if _, err := db.owner.pool.Exec(t.Context(), `INSERT INTO traffic_limits VALUES ('open', 'reads_minute', 1, $1)`, noon.Add(time.Microsecond)); err != nil {

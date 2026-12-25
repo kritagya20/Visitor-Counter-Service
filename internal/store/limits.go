@@ -29,12 +29,14 @@ INSERT INTO traffic_limits AS t (address_hash, limit_type, used, expires_at)
 VALUES ($1, $2, 1, ((now() AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')` + addUnit + `
 RETURNING (expires_at AT TIME ZONE 'Asia/Kolkata')::date - 1`
 
-// removeExpiredLimits clears a small batch and skips rows that another request is using.
+// removeExpiredLimits clears a small batch and skips rows that another request is using. It waits a minute,
+// longer than any request lasts: a visit that began before midnight still needs the old day's row, or it would
+// start that day again at 0.
 const removeExpiredLimits = `
 DELETE FROM traffic_limits
 WHERE (address_hash, limit_type) IN (
   SELECT address_hash, limit_type FROM traffic_limits
-  WHERE expires_at <= now()
+  WHERE expires_at <= now() - interval '1 minute'
   ORDER BY expires_at
   LIMIT 100
   FOR UPDATE SKIP LOCKED)`
