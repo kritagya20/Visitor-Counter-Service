@@ -10,6 +10,7 @@ loadtest/run.sh visits 30s 25 50 100 200 400           # rising rates, until one
 DELAY_MS=5 loadtest/run.sh visits 30s 25 50 100 200    # a database 5 ms away
 COPIES=3 loadtest/run.sh visits 30s 25 50 100 200      # three copies of the API
 loadtest/run.sh summary 30s 100 200 400                # reads, without the edge cache
+loadtest/run.sh stats 30s 25 50 100                    # the statistics of a whole year
 ```
 
 A rate passes when 95% of the requests finish within 300 ms, none fails, and none is left out. After every rate, the stored totals must have risen by exactly the number of visits that were answered.

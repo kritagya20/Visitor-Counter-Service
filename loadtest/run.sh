@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs a load test on this computer, against its own new database and API. See README.md.
-# Usage: [DELAY_MS=5] [COPIES=3] loadtest/run.sh visits|summary <duration> <rate per second>...
+# Usage: [DELAY_MS=5] [COPIES=3] loadtest/run.sh visits|summary|stats <duration> <rate per second>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-script=${1:?visits or summary} duration=${2:?duration, for example 30s} rates=("${@:3}")
+script=${1:?visits, summary or stats} duration=${2:?duration, for example 30s} rates=("${@:3}")
 delay=${DELAY_MS:-0} copies=${COPIES:-1}
 db_port=54337 delay_port=54338 api_port=18081
 
@@ -12,10 +12,10 @@ fail() {
   echo "$1" >&2
   exit 1
 }
-[[ $script =~ ^(visits|summary)$ ]] || fail "choose visits or summary"
+[[ $script =~ ^(visits|summary|stats)$ ]] || fail "choose visits, summary or stats"
 [ ${#rates[@]} -gt 0 ] || fail "name at least one rate"
 # Tests and load would slow each other down, and use up this computer's ports.
-if pgrep -f 'go test|\.test ' >/dev/null; then fail "tests are running; wait until they are done"; fi
+if pgrep -f '^([^ ]*/)?go test |^[^ ]*\.test -test\.' >/dev/null; then fail "tests are running; wait until they are done"; fi
 for port in $db_port $delay_port $(seq $api_port $((api_port + copies - 1))); do
   if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then fail "port $port is in use"; fi
 done
@@ -78,11 +78,7 @@ echo "One new visitor took $took ms, with $delay ms added to each database trip.
 totals() {
   sql -c "SELECT total_views FROM sites
           UNION ALL SELECT sum(total_views)::bigint FROM daily_totals"
-  if [ "$(sql -c "SELECT to_regclass('daily_breakdown') IS NOT NULL")" = t ]; then
-    sql -c "SELECT coalesce(sum(b.total_views), 0)::bigint
-            FROM (VALUES ('country'), ('device'), ('referrer')) AS d (dimension)
-            LEFT JOIN daily_breakdown b USING (dimension) GROUP BY dimension ORDER BY dimension"
-  fi
+  sql -c "SELECT sum(total_views)::bigint FROM daily_breakdown GROUP BY dimension ORDER BY dimension"
 }
 
 run=0
