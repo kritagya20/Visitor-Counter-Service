@@ -38,6 +38,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	}
 	cfg.MaxConns = maxConns
 	cfg.PingTimeout = pingTimeout
+	cfg.ShouldPing = alwaysPing
 	cfg.ConnConfig.ConnectTimeout = connectTimeout
 	cfg.BeforeClose = hangUp
 
@@ -46,6 +47,12 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
 	return &Store{pool: pool}, nil
+}
+
+// alwaysPing checks a connection before every use. By default pgxpool trusts one that was used within the last
+// second, but a database can restart in less. Trying another connection is safe: no query was sent yet.
+func alwaysPing(context.Context, pgxpool.ShouldPingParams) bool {
+	return true
 }
 
 // hangUp closes the socket of a connection that pgx has given up. Otherwise pgx waits up to 15 seconds

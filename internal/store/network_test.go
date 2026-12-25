@@ -158,8 +158,6 @@ func TestVisitReplacesSilentlyDeadConnections(t *testing.T) {
 
 	s.fillPool(t) // so the next visit can meet only dead connections
 	p.cut()
-	// pgxpool checks only connections that were idle for a second, by its own clock.
-	time.Sleep(1100 * time.Millisecond)
 
 	for visit := range 2 {
 		began := time.Now()
@@ -172,4 +170,37 @@ func TestVisitReplacesSilentlyDeadConnections(t *testing.T) {
 		t.Logf("visit %d took %v", visit+1, time.Since(began))
 	}
 	db.wantCounts(t, site, 2, 1)
+}
+
+// A database that restarts or goes to sleep ends its connections, and the next requests can arrive at once.
+func TestFirstRequestsWorkAfterDatabaseEndedConnections(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	var name string
+	db.api, name = openNamed(t)
+	requests := map[string]func() error{
+		"health check": func() error { return db.api.Ping(t.Context()) },
+		"site list":    func() error { _, err := db.api.VerifiedSites(t.Context()); return err },
+		"totals":       func() error { _, err := db.api.SiteTotals(t.Context(), site.ID); return err },
+		"visit":        func() error { _, err := db.api.RecordVisit(t.Context(), site, []byte("ann")); return err },
+	}
+	const together = 2 * maxConns
+	for kind, request := range requests {
+		db.api.fillPool(t)
+		// Waits until each connection has ended, and fails if one does not.
+		if ended := db.owner.count(t, `
+			SELECT count(*) FILTER (WHERE pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE application_name = $1`, name); ended != maxConns {
+			t.Fatalf("%d connections ended, want %d", ended, maxConns)
+		}
+		var wg sync.WaitGroup
+		for range together {
+			wg.Go(func() {
+				if err := request(); err != nil {
+					t.Errorf("%s: %v", kind, err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	db.wantCounts(t, site, together, 1)
 }
