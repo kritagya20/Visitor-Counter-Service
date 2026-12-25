@@ -67,9 +67,9 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(out)
 	id := flags.String("id", "", "site ID: lower-case letters, digits and dashes")
 	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
-	var settings visits.Settings
-	flags.IntVar(&settings.RefreshSeconds, "refresh", 30, "refresh interval in seconds: 0 for off, or 15 to 300")
-	flags.IntVar(&settings.WindowMinutes, "window", 60, "counting window in minutes: 15 to 1440")
+	settings := visits.Settings{RefreshSeconds: 30, WindowMinutes: 60}
+	flags.Func("refresh", "refresh interval in `seconds`: 0 for off, or 15 to 300 (default 30)", decimal(&settings.RefreshSeconds))
+	flags.Func("window", "counting window in `minutes`: 15 to 1440 (default 60)", decimal(&settings.WindowMinutes))
 	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics")
 	if err := parseOptions(flags, args, id); err != nil {
 		return err
@@ -128,10 +128,15 @@ func setStartingCounts(ctx context.Context, args []string, out io.Writer) error 
 }
 
 // decimal reads an option as an ordinary number. The flag package itself would read 0100 as 64.
-func decimal(target *int64) func(string) error {
-	return func(value string) (err error) {
-		*target, err = strconv.ParseInt(value, 10, 64)
-		return err
+func decimal[T int | int64](target *T) func(string) error {
+	return func(value string) error {
+		number, err := strconv.ParseInt(value, 10, 64)
+		// The second check matters where int has only 32 bits.
+		if err != nil || int64(T(number)) != number {
+			return errors.New("must be a whole number, written with digits only, and not too large")
+		}
+		*target = T(number)
+		return nil
 	}
 }
 

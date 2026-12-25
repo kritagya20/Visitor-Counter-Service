@@ -23,6 +23,12 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"long window":     {append(valid[:5:5], "-window", "1441"), "counting window"},
 		"extra argument":  {append(valid[:5:5], "extra"), "unexpected argument"},
 
+		"refresh in hexadecimal": {append(valid[:5:5], "-refresh", "0x1E"), "must be a whole number"},
+		"window in hexadecimal":  {append(valid[:5:5], "-window", "0x3C"), "must be a whole number"},
+		"window not whole":       {append(valid[:5:5], "-window", "60.5"), "must be a whole number"},
+		"window too large":       {append(valid[:5:5], "-window", "99999999999999999999"), "must be a whole number"},
+		"starting views as text": {append(start[:3:3], "-views", "many", "-uniques", "0"), "must be a whole number"},
+
 		"starting counts without ID":      {[]string{"set-starting-counts", "-views", "10", "-uniques", "5"}, "-id"},
 		"starting counts without numbers": {start, "-views and -uniques"},
 		"starting counts without views":   {append(start[:3:3], "-uniques", "0"), "-views and -uniques"},
@@ -42,8 +48,12 @@ func TestRunRefusesBadInput(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			var out strings.Builder
-			if err := run(t.Context(), tt.args, &out); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %v, want one about %q", err, tt.want)
+			err := run(t.Context(), tt.args, &out)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want one about %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "strconv") {
+				t.Errorf("error = %v, want plain words", err)
 			}
 		})
 	}

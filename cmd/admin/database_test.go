@@ -39,6 +39,7 @@ func TestAddOwnSiteSavesSettings(t *testing.T) {
 		"smallest values":   {[]string{"-refresh", "15", "-window", "15"}, &saved{"https://example.com", "active", 15, 15, false, 0, 0}},
 		"largest values":    {[]string{"-refresh", "300", "-window", "1440", "-public-analytics"}, &saved{"https://example.com", "active", 300, 1440, true, 0, 0}},
 		"refresh off":       {[]string{"-refresh", "0"}, &saved{"https://example.com", "active", 0, 60, false, 0, 0}},
+		"zeros in front":    {[]string{"-refresh", "0100", "-window", "0100"}, &saved{"https://example.com", "active", 100, 100, false, 0, 0}},
 		"refresh too short": {[]string{"-refresh", "14"}, nil},
 		"refresh too long":  {[]string{"-refresh", "301"}, nil},
 		"negative refresh":  {[]string{"-refresh", "-1"}, nil},
