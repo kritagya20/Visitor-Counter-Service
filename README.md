@@ -284,7 +284,7 @@ flowchart LR
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the finished API will do the following. Analytics are still *planned*.
+For each visit, the API does the following. Analytics are still *planned*.
 
 1. Checks the URL, input size, site and origin without using the database.
 2. Hashes the visitor's details and discards the IP address.
@@ -365,7 +365,20 @@ To deploy your own copy:
    ```
 
 3. In your Vercel project, set `VISITOR_HASH_KEY`, and set `DATABASE_URL` with the user `counter_api` and that password. Never use the owner's account here, because the API would then be able to change or delete everything.
-4. Add a Vercel firewall rate-limiting rule and register your site.
+4. In the Vercel project, open **Firewall**, choose **Configure** and **+ New Rule**, and create one rule:
+
+   | Field | Value |
+   | --- | --- |
+   | If | Request Path, Starts with, `/` |
+   | Then | Rate Limit, Fixed Window |
+   | Time window and request limit | 60 seconds, 120 requests |
+   | Key | IP |
+   | Action | Too Many Requests (429) |
+
+   Save it, then choose **Review Changes** and **Publish**. It stops floods before they reach the API. Vercel counts [separately in each region](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting), so the API's own limits are still needed.
+5. Register your site with `add-own-site`.
+
+To stop counting for one site, use `pause-site`. To stop the whole service, set `SERVICE_PAUSED` to `true` and redeploy.
 
 The API is a standard Go server, so it can also run on other hosts.
 
