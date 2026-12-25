@@ -282,6 +282,93 @@ func TestSiteTotals(t *testing.T) {
 	}
 }
 
+// setStart sets a site's starting counts the way the operator would.
+func (db testDB) setStart(t *testing.T, site visits.Site, views, uniques int64) {
+	t.Helper()
+	if err := db.owner.SetStartingCounts(t.Context(), site.ID, visits.StartingCounts{Views: views, Uniques: uniques}); err != nil {
+		t.Fatalf("set starting counts: %v", err)
+	}
+}
+
+func TestStartingCountsAreAddedToAnswers(t *testing.T) {
+	db := openTestDB(t)
+	site, other := db.addSite(t), db.addSite(t)
+	db.visit(t, site, "ann")
+	db.setStart(t, site, 1000, 200)
+	if got, want := db.visit(t, site, "bob"), (Totals{1002, 202, 30, 60}); got != want {
+		t.Errorf("visit returned %+v, want %+v", got, want)
+	}
+
+	// Setting replaces the earlier numbers, so repeating it changes nothing and 0 removes them.
+	for _, tt := range []struct{ views, uniques int64 }{{1000, 200}, {1000, 200}, {50, 5}, {0, 0}} {
+		db.setStart(t, site, tt.views, tt.uniques)
+		for _, state := range []string{"active", "paused"} {
+			db.setState(t, site, state)
+			got, err := db.api.SiteTotals(t.Context(), site.ID)
+			if want := (Totals{tt.views + 2, tt.uniques + 2, 30, 60}); err != nil || got != want {
+				t.Errorf("%s site starting from %+v = %+v, %v, want %+v", state, tt, got, err, want)
+			}
+		}
+	}
+	// The stored totals and the days hold only real visits.
+	db.wantCounts(t, site, 2, 2)
+	if got, want := db.visit(t, other, "ann"), (Totals{1, 1, 30, 60}); got != want {
+		t.Errorf("another site returned %+v, want %+v", got, want)
+	}
+}
+
+func TestSimultaneousVisitorsWithStartingCounts(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.setStart(t, site, 1000, 200)
+	db.visitTogether(t, site, 100, func(i int) string { return fmt.Sprint("visitor ", i) })
+	got, err := db.api.SiteTotals(t.Context(), site.ID)
+	if want := (Totals{1100, 300, 30, 60}); err != nil || got != want {
+		t.Errorf("totals = %+v, %v, want %+v", got, err, want)
+	}
+	db.wantCounts(t, site, 100, 100)
+}
+
+func TestSetStartingCountsDuringVisits(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 20 {
+			if err := db.owner.SetStartingCounts(t.Context(), site.ID, visits.StartingCounts{Views: 1000, Uniques: 200}); err != nil {
+				t.Errorf("set starting counts: %v", err)
+			}
+		}
+	})
+	db.visitTogether(t, site, 100, func(i int) string { return fmt.Sprint("visitor ", i) })
+	wg.Wait()
+	db.wantCounts(t, site, 100, 100)
+}
+
+func TestDatabaseRefusesBadStartingCounts(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.setStart(t, site, 1000, 200)
+	for _, counts := range []visits.StartingCounts{
+		{Views: -1, Uniques: -1},
+		{Views: 1000, Uniques: -1},
+		{Views: 1_000_000_001, Uniques: 0},
+		{Views: 199, Uniques: 200},
+	} {
+		err := db.owner.SetStartingCounts(t.Context(), site.ID, counts)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" { // check_violation
+			t.Errorf("%+v: error = %v, want a failed check", counts, err)
+		}
+	}
+	if got, err := db.api.SiteTotals(t.Context(), site.ID); err != nil || got != (Totals{1000, 200, 30, 60}) {
+		t.Errorf("totals = %+v, %v, want them unchanged", got, err)
+	}
+	if err := db.owner.SetStartingCounts(t.Context(), "test-missing", visits.StartingCounts{}); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
+	}
+}
+
 func TestAddOwnSiteRefusesDuplicate(t *testing.T) {
 	db := openTestDB(t)
 	site := db.addSite(t)
@@ -300,6 +387,8 @@ func TestAPIAccountRights(t *testing.T) {
 		`DROP TABLE visitor_windows`,
 		`INSERT INTO sites (site_id, origin, state) VALUES ('hack', 'https://example.com', 'active')`,
 		`UPDATE sites SET origin = 'https://evil.example' WHERE site_id = '` + site.ID + `'`,
+		`UPDATE sites SET starting_views = 5 WHERE site_id = '` + site.ID + `'`,
+		`UPDATE sites SET starting_uniques = 0 WHERE site_id = '` + site.ID + `'`,
 		`DELETE FROM sites WHERE site_id = '` + site.ID + `'`,
 	} {
 		_, err := db.api.pool.Exec(t.Context(), sql)

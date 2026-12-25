@@ -14,7 +14,7 @@ import (
 // ErrSiteExists means the site ID is already taken.
 var ErrSiteExists = errors.New("site already exists")
 
-// Totals are a site's counts, with the settings a page needs to show them.
+// Totals are a site's counts, including its starting counts, with the settings a page needs to show them.
 type Totals struct {
 	TotalViews     int64
 	UniqueVisitors int64
@@ -53,11 +53,11 @@ const addToSite = `
 UPDATE sites
 SET total_views = total_views + 1, unique_visitors = unique_visitors + $2
 WHERE site_id = $1 AND state = 'active'
-RETURNING total_views, unique_visitors, refresh_seconds, window_minutes`
+RETURNING total_views + starting_views, unique_visitors + starting_uniques, refresh_seconds, window_minutes`
 
 // readTotals also answers for a paused site, whose totals stay as they are.
 const readTotals = `
-SELECT total_views, unique_visitors, refresh_seconds, window_minutes
+SELECT total_views + starting_views, unique_visitors + starting_uniques, refresh_seconds, window_minutes
 FROM sites
 WHERE site_id = $1 AND state <> 'pending'`
 
@@ -137,6 +137,19 @@ func (s *Store) AddOwnSite(ctx context.Context, id, origin string, settings visi
 	}
 	if err != nil {
 		return fmt.Errorf("add site: %w", err)
+	}
+	return nil
+}
+
+// SetStartingCounts replaces the numbers that are added to a site's counted totals.
+func (s *Store) SetStartingCounts(ctx context.Context, siteID string, counts visits.StartingCounts) error {
+	updated, err := s.pool.Exec(ctx, `UPDATE sites SET starting_views = $2, starting_uniques = $3 WHERE site_id = $1`,
+		siteID, counts.Views, counts.Uniques)
+	if err != nil {
+		return fmt.Errorf("set starting counts: %w", err)
+	}
+	if updated.RowsAffected() == 0 {
+		return visits.ErrUnknownSite
 	}
 	return nil
 }

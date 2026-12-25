@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -146,4 +147,23 @@ func TestSummaryOverHTTP(t *testing.T) {
 	if got := s.send(t, "GET", "/v1/sites/"+sites[1].id+"/summary"); got.status != 404 {
 		t.Errorf("pending site = %d %s, want 404", got.status, got.body)
 	}
+}
+
+func TestStartingCountsOverHTTP(t *testing.T) {
+	s, sites := startService(t, 1)
+	for i := range 10 {
+		s.post(t, sites[0], fmt.Sprint("203.0.113.", i%4), "Firefox", nil).totals(t)
+	}
+	if _, err := s.owner.Exec(t.Context(), `UPDATE sites SET starting_views = 1000, starting_uniques = 200 WHERE site_id = $1`, sites[0].id); err != nil {
+		t.Fatal(err)
+	}
+	// The same copy of the API keeps running, because the numbers are not held in memory.
+	want := totalsResponse{sites[0].id, 1011, 204, 45, 90}
+	if got := s.post(t, sites[0], "203.0.113.0", "Firefox", nil).totals(t); got != want {
+		t.Errorf("visit = %+v, want %+v", got, want)
+	}
+	if got := s.send(t, "GET", "/v1/sites/"+sites[0].id+"/summary").totals(t); got != want {
+		t.Errorf("summary = %+v, want %+v", got, want)
+	}
+	s.wantCounts(t, sites[0], 11, 4)
 }

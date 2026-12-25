@@ -179,3 +179,26 @@ func TestSiteCacheWaitEndsWithRequest(t *testing.T) {
 		t.Errorf("first request got %v after %d loads, want no error after 1", err, loads)
 	}
 }
+
+func TestStartingCountsCheck(t *testing.T) {
+	tests := map[string]struct {
+		counts StartingCounts
+		ok     bool
+	}{
+		"none":                {StartingCounts{0, 0}, true},
+		"largest":             {StartingCounts{1_000_000_000, 1_000_000_000}, true},
+		"views only":          {StartingCounts{1, 0}, true},
+		"negative views":      {StartingCounts{-1, 0}, false},
+		"negative uniques":    {StartingCounts{1, -1}, false},
+		"too many views":      {StartingCounts{1_000_000_001, 0}, false},
+		"too many of both":    {StartingCounts{1_000_000_001, 1_000_000_001}, false},
+		"uniques above views": {StartingCounts{1, 2}, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := tt.counts.Check(); (err == nil) != tt.ok {
+				t.Errorf("error = %v, want accepted = %v", err, tt.ok)
+			}
+		})
+	}
+}

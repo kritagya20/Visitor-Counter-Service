@@ -47,6 +47,26 @@ func (s Settings) Check() error {
 	return nil
 }
 
+// maxStartingCount is the largest number a site can start from.
+const maxStartingCount = 1_000_000_000
+
+// StartingCounts are added to what the service counted for a site.
+type StartingCounts struct {
+	Views   int64
+	Uniques int64
+}
+
+// Check refuses numbers that no real site could have.
+func (c StartingCounts) Check() error {
+	if c.Views < 0 || c.Views > maxStartingCount {
+		return fmt.Errorf("starting views must be 0 to %d, got %d", maxStartingCount, c.Views)
+	}
+	if c.Uniques < 0 || c.Uniques > c.Views {
+		return fmt.Errorf("starting unique visitors must be 0 to %d, the starting views, got %d", c.Views, c.Uniques)
+	}
+	return nil
+}
+
 // domainPattern allows only names that browsers send unchanged, apart from upper case. The last part
 // starts with a letter, which leaves out IP addresses, because browsers rewrite some of them.
 var domainPattern = regexp.MustCompile(`^([A-Za-z0-9_-]+\.)*[A-Za-z][A-Za-z0-9-]*$`)
