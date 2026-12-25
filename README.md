@@ -40,8 +40,7 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Ownership checks, read keys and analytics | Built |
 | `export` and `import` admin commands | Built |
 | Load tests | Built; [results from one computer](loadtest/README.md#results) |
-| Daily traffic check and weekly export through GitHub Actions | Live; both have run on GitHub |
-| Automatic release through GitHub Actions | Built; its tests run on GitHub, but its deployment step has not finished there yet. The first version was deployed by hand |
+| Automatic release, daily traffic check and weekly export through GitHub Actions | Live; all three have run on GitHub |
 | Ownership check of a site, by file or DNS | Built; refuses a real site without the code. Accepting one is tested only with local stand-ins |
 | Public service on Vercel and Neon, with edge cache, firewall rule and address header | Live |
 | Country header from Vercel | Built; not confirmed on the live service |
