@@ -6,7 +6,7 @@ Static sites have nowhere to store a visitor count. This service gives them one:
 
 This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
-> **In development:** recording visits and reading totals work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
+> **In development:** counting, reading totals and analytics work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
 
 ## Contents
 
@@ -35,9 +35,9 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Summary endpoint | Built |
 | Rate limits and traffic caps for each network address | Built |
 | Bot filter | Built |
-| `pause-site`, `resume-site`, `set-site` and `check-traffic` admin commands | Built |
+| `pause-site`, `resume-site`, `remove-site`, `set-site` and `check-traffic` admin commands | Built |
 | `SERVICE_PAUSED` switch for the whole service | Built |
-| Ownership checks, read keys and analytics | Planned |
+| Ownership checks, read keys and analytics | Built |
 | Load tests, scheduled jobs and automatic deployment | Planned |
 
 ## Features
@@ -145,7 +145,7 @@ curl -H "Origin: https://your-site.example" \
   https://your-deployment.vercel.app/v1/sites/portfolio/summary
 ```
 
-*Planned:* to read a private site's analytics, send its read key from a backend:
+To read a private site's analytics, send its read key from a backend:
 
 ```bash
 curl -H "Authorization: Bearer $READ_KEY" \
@@ -162,7 +162,7 @@ Never put a read key in frontend code, where anyone can copy it.
 | --- | --- | --- | --- |
 | `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin | Built |
 | `GET /v1/sites/{siteId}/summary` | Return the totals | The site's registered origin | Built |
-| `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Planned |
+| `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Built |
 
 ### Visits and summary
 
@@ -180,9 +180,9 @@ Both endpoints return the same response:
 
 ### Stats
 
-*Planned.*
+`from` and `to` are dates in `YYYY-MM-DD` format. Send both or none. A request can cover up to 365 days; without dates, it returns the 30 days that ended yesterday. Days follow India time (UTC+05:30).
 
-`from` and `to` are dates in `YYYY-MM-DD` format. A request can cover up to 365 days; without dates, it returns the last 30. Days follow India time (UTC+05:30).
+Only finished days count: today and later days show zeros. Today's views appear after midnight in India, while the totals above are always current.
 
 ```json
 {
@@ -208,14 +208,16 @@ Both endpoints return the same response:
 }
 ```
 
-Names with fewer than 5 views in the range are grouped as `other`, so a small count does not point to one person. At most 20 referrers are returned. Display names as plain text, never as links or HTML.
+Countries are two-letter codes. Devices are `desktop`, `mobile` or `tablet`. `direct` means that the visitor followed no link or came from the site itself. Anything that a visit does not say clearly is `unknown`.
+
+Names with fewer than 5 views in the range are grouped as `other`, so a small count does not point to one person. This protects one answer: comparing two ranges can still reveal a small group. At most 20 referrers are returned, and one day stores at most 100 different ones; the rest are `other`. Display names as plain text, never as links or HTML.
 
 ### Errors and limits
 
 | Status | Cause |
 | --- | --- |
 | `400` | Invalid date, date range or body, an unknown URL parameter, or an encoded character in the path |
-| `401` | Private analytics requested without a valid key for that site (*planned*) |
+| `401` | Private analytics requested without a valid key for that site |
 | `403` | Visit or summary requested from an unregistered origin |
 | `404` | Unknown or unverified site ID |
 | `413` | Request body over 2 KB |
@@ -223,15 +225,15 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | `500` | The service failed; the visit may not have been counted |
 | `503` | Service paused by the operator, or `/health` cannot reach the database |
 
-Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. *Planned:* private analytics are never cached.
+Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. Analytics have their own limit of 5 requests a minute, and requests with a wrong or missing key use it up too.
 
-The totals are cached for 15 seconds, separately for each origin, so they can be slightly behind.
+The totals are cached for 15 seconds, separately for each origin, so they can be slightly behind. The same holds for public analytics. Private analytics are never cached.
 
 ## Access and site ownership
 
 The service has no sign-in, sign-up or user accounts. What someone can do depends on their role.
 
-Today the operator can add their own sites with `add-own-site`, and stop and restart counting with `pause-site` and `resume-site`. A paused site still shows its last totals. `check-traffic` fails if a site had more than 200 views yesterday and more than 5 times its average of the week before; add `-details` to see which one. The rest of this section is *planned*.
+The operator stops and restarts counting with `pause-site` and `resume-site`. A paused site still shows its last totals. `check-traffic` fails if a site had more than 200 views yesterday and more than 5 times its average of the week before; add `-details` to see which one.
 
 | Role | How they get access | What they can do |
 | --- | --- | --- |
@@ -244,16 +246,38 @@ Today the operator can add their own sites with `add-own-site`, and stop and res
 
 A site ID is visible in the page source, so it does not prove ownership. The operator, who runs the deployment, adds each site:
 
-1. The admin command creates the site as pending, with a random code that is valid for 7 days.
-2. The owner publishes the code as a file on the site or as a DNS record.
-3. The admin command checks the code and activates the site. Nothing is counted before this.
-4. The operator sends the owner a read key through a private channel.
+1. The admin command creates the site as pending, and prints a random code that is valid for 7 days:
 
-The operator's own sites skip the code.
+   ```bash
+   go run ./cmd/admin add-site -id example -origin https://example.com
+   ```
+
+2. The owner publishes the code in one of two places:
+
+   | Place | Where | Text |
+   | --- | --- | --- |
+   | File | `https://example.com/visitor-counter-verification.txt` | The code |
+   | DNS | A TXT record at `_visitor-counter.example.com` | `visitor-counter-verification=` and the code |
+
+3. The admin command checks the code and activates the site. Nothing is counted before this. Use `-method dns` for the DNS record:
+
+   ```bash
+   go run ./cmd/admin verify-site -id example -method file
+   ```
+
+4. The operator makes a read key and sends it to the owner through a private channel. This checks the code once more and uses it up, so the owner removes it only afterwards:
+
+   ```bash
+   go run ./cmd/admin issue-key -id example -method file
+   ```
+
+The check needs `https://` and the usual port, follows no redirects, and connects only to public addresses. `new-code` replaces a code that is lost or too old. The operator's own sites, added with `add-own-site`, skip the code.
+
+To delete a site with all its counts and keys for good, repeat its ID: `go run ./cmd/admin remove-site -id example -confirm example`.
 
 ### Read keys
 
-A read key works for one site and can only read. It is shown once, and the database keeps only its hash. A cancelled key stops working immediately, and ownership is checked again before a replacement is issued.
+A read key works for one site and can only read. It is shown once, and the database keeps only its hash. `cancel-key` stops it immediately. To replace it, run `new-code`, let the owner publish the new code, and run `issue-key -replace`: ownership is checked again, and the old key stops at the same moment.
 
 ## Configuration
 
@@ -277,7 +301,7 @@ Settings are stored with each site and chosen when it is added through `cmd/admi
 | Counting window | 15 minutes to 24 hours | 1 hour |
 | Analytics visibility | Private or public | Private |
 
-A change takes effect within about a minute, without a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are.
+A change takes effect within about a minute, without a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are. After analytics become private, cached answers can be read for about 20 seconds more.
 
 ## Architecture
 
@@ -289,7 +313,7 @@ flowchart LR
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the API does the following. Analytics are still *planned*.
+For each visit, the API does the following.
 
 1. Checks the URL, input size, site and origin without using the database.
 2. Hashes the visitor's details and discards the IP address.
@@ -311,8 +335,9 @@ PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLIC
 
 ```text
 cmd/server/          Starts the HTTP server
-cmd/admin/           Adds, pauses and resumes your own sites
+cmd/admin/           Adds, verifies, changes and removes sites, and manages their keys
 internal/api/        Routes, validation and responses
+internal/access/     Ownership check, codes and read keys
 internal/visits/     Counting rules, traffic limits, site settings and hashing
 internal/config/     Environment variables
 internal/store/      SQL queries
@@ -329,12 +354,12 @@ vercel.json          Region and build settings
 | Totals and daily counts | Permanently |
 | Visitor identifier | As a keyed hash (HMAC-SHA256). It expires with the counting window and is deleted when a later visit is recorded |
 | IP address | Never stored in readable form or logged. The traffic limits use a keyed hash that expires within 24 hours and is deleted when a later visit is recorded |
-| Read key (*planned*) | Hash only |
-| Referrer (*planned*) | Domain only, never the full URL |
+| Read key and verification code | Hash only |
+| Country, device and referrer | Only as numbers for each day. Of the referrer only the domain, never the full URL |
 
 - `DATABASE_URL`, `ADMIN_DATABASE_URL` and `VISITOR_HASH_KEY` are secrets. Keep them out of the repository and logs.
-- *Planned:* private analytics are sent with `Cache-Control: private, no-store` and cannot be requested from another website's frontend.
-- The IP address comes only from a header set by Vercel, and country will too, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
+- Private analytics are sent with `Cache-Control: private, no-store` and cannot be requested from another website's frontend.
+- The IP address and the country come only from headers set by Vercel, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
 - The origin check stops other websites from recording visits or showing a site's totals, but scripts can fake an origin. The traffic caps and a firewall rule reduce this abuse; they cannot remove it entirely.
 
 ## Development
