@@ -4,7 +4,7 @@ A small Go API that counts total views and unique visitors for websites that hav
 
 Static sites have nowhere to store a visitor count. This service gives them one: the site sends a request when a page loads, and the API returns the updated totals to display. It sets no cookies and never stores IP addresses.
 
-It is being built for the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and other projects will be able to read its public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
+This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). Any project can read the public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
 > **In development:** recording visits and reading totals work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
 
@@ -33,7 +33,6 @@ It is being built for the counter at the bottom of [my portfolio](https://kritag
 | Origin check, body size limit and input checks | Built |
 | `add-own-site` admin command and `/health` | Built |
 | Summary endpoint | Built |
-| The counter on the portfolio | Built; goes live with version 1 |
 | Rate limits, traffic caps, bot filter and pause switches | Planned |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
@@ -314,8 +313,6 @@ docker-compose.yml   Local PostgreSQL
 vercel.json          Region and build settings
 ```
 
-The React counter component lives in the portfolio's own repository.
-
 ## Privacy and security
 
 | Data | Stored |
@@ -346,7 +343,7 @@ export TEST_DATABASE_URL="$DATABASE_URL"
 go test -race -count=1 ./...
 ```
 
-*Planned:* [k6](https://k6.io/) load tests, run locally or against a separate test database with the traffic caps raised, never against the live counts.
+*Planned:* [k6](https://k6.io/) load tests, run locally or against a separate test database, never against the live counts. The traffic caps stay on, and the load comes from many made-up addresses.
 
 ## Deployment
 
