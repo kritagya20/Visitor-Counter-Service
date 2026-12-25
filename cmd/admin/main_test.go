@@ -29,6 +29,9 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"window too large":       {append(valid[:5:5], "-window", "99999999999999999999"), "must be a whole number"},
 		"starting views as text": {append(start[:3:3], "-views", "many", "-uniques", "0"), "must be a whole number"},
 
+		"pause without ID":  {[]string{"pause-site"}, "-id"},
+		"resume without ID": {[]string{"resume-site"}, "-id"},
+
 		"starting counts without ID":      {[]string{"set-starting-counts", "-views", "10", "-uniques", "5"}, "-id"},
 		"starting counts without numbers": {start, "-views and -uniques"},
 		"starting counts without views":   {append(start[:3:3], "-uniques", "0"), "-views and -uniques"},

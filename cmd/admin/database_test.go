@@ -139,3 +139,55 @@ func TestSetStartingCounts(t *testing.T) {
 		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
 	}
 }
+
+func TestPauseAndResumeSite(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id := addTestSite(t, conn)
+	for _, tt := range []struct{ command, want, state string }{
+		{"pause-site", "Paused " + id + ". Its totals stay readable.\n", "paused"},
+		{"resume-site", "Resumed " + id + ". It starts counting within a minute.\n", "active"},
+	} {
+		var out strings.Builder
+		if err := run(t.Context(), []string{tt.command, "-id", id}, &out); err != nil || out.String() != tt.want {
+			t.Errorf("%s printed %q, %v, want %q", tt.command, &out, err, tt.want)
+		}
+		var state string
+		if err := conn.QueryRow(t.Context(), `SELECT state FROM sites WHERE site_id = $1`, id).Scan(&state); err != nil || state != tt.state {
+			t.Errorf("after %s the site is %s, %v, want %s", tt.command, state, err, tt.state)
+		}
+		if err := run(t.Context(), []string{tt.command, "-id", id}, &strings.Builder{}); err == nil {
+			t.Errorf("%s worked twice", tt.command)
+		}
+	}
+}
+
+// openDatabaseForCommands points the commands to the test database.
+func openDatabaseForCommands(t *testing.T) *pgx.Conn {
+	t.Helper()
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	t.Setenv("ADMIN_DATABASE_URL", databaseURL)
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+// addTestSite creates an active site with settings that are not the defaults.
+func addTestSite(t *testing.T, conn *pgx.Conn) (id string) {
+	t.Helper()
+	id = "test-" + strings.ToLower(rand.Text())
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), `DELETE FROM sites WHERE site_id = $1`, id) // leftover test rows are harmless
+	})
+	if _, err := conn.Exec(t.Context(), `
+		INSERT INTO sites (site_id, origin, state, refresh_seconds, window_minutes, analytics_public, total_views, unique_visitors, starting_views, starting_uniques)
+		VALUES ($1, 'https://example.com', 'active', 45, 90, true, 10, 4, 1000, 200)`, id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}

@@ -21,6 +21,8 @@ const usage = `Manage the sites that the service counts. Needs ADMIN_DATABASE_UR
 
 Commands:
   add-own-site          Add a site that you own, without an ownership check
+  pause-site            Stop counting visits to a site; its totals stay readable
+  resume-site           Count visits to a paused site again
   set-starting-counts   Set the numbers that are added to a site's counts
 
 Run "admin <command> -h" to see a command's options.
@@ -55,6 +57,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "add-own-site":
 		return addOwnSite(ctx, args[1:], out)
+	case "pause-site":
+		return changeState(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
+	case "resume-site":
+		return changeState(ctx, args, out, (*store.Store).ResumeSite, "Resumed %s. It starts counting within a minute.\n")
 	case "set-starting-counts":
 		return setStartingCounts(ctx, args[1:], out)
 	}
@@ -91,6 +97,27 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
+	return nil
+}
+
+// changeState runs a command that needs only a site ID, and then prints the message.
+func changeState(ctx context.Context, args []string, out io.Writer,
+	change func(*store.Store, context.Context, string) error, message string) error {
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	if err := parseOptions(flags, args[1:], id); err != nil {
+		return err
+	}
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := change(db, ctx, *id); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, message, *id)
 	return nil
 }
 

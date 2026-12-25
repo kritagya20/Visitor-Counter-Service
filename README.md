@@ -35,7 +35,8 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Summary endpoint | Built |
 | Rate limits and traffic caps for each network address | Built |
 | Bot filter | Built |
-| Pause switches | Planned |
+| `pause-site` and `resume-site` admin commands | Built |
+| Pause switch for the whole service | Planned |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
 
@@ -225,7 +226,7 @@ Public totals are cached for 15 seconds, so they can be slightly behind.
 
 The service has no sign-in, sign-up or user accounts. What someone can do depends on their role.
 
-Today the operator can add their own sites with `add-own-site`. The rest of this section is *planned*.
+Today the operator can add their own sites with `add-own-site`, and stop and restart counting with `pause-site` and `resume-site`. A paused site still shows its last totals. The rest of this section is *planned*.
 
 | Role | How they get access | What they can do |
 | --- | --- | --- |
@@ -305,7 +306,7 @@ PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLIC
 
 ```text
 cmd/server/          Starts the HTTP server
-cmd/admin/           Adds your own sites
+cmd/admin/           Adds, pauses and resumes your own sites
 internal/api/        Routes, validation and responses
 internal/visits/     Counting rules, traffic limits, site settings and hashing
 internal/config/     Environment variables
