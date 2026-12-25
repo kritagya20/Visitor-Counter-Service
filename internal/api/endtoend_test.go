@@ -470,11 +470,18 @@ func TestVisitToPausedSiteCountsNothing(t *testing.T) {
 	s.post(t, sites[0], "203.0.113.7", "Firefox", nil).totals(t)
 	s.setState(t, sites[0], "paused")
 	s.start(t) // a fresh copy reads the new state at once
-	for _, origin := range []string{sites[0].origin, "https://evil.example"} {
-		a := s.post(t, sites[0], "203.0.113.8", "Firefox", func(r *http.Request) { r.Header.Set("Origin", origin) })
-		if a.status != http.StatusNotFound || strings.TrimSpace(a.body) != `{"error":"unknown_site"}` {
-			t.Errorf("visit from %s = %d %s, want 404", origin, a.status, a.body)
+	frozen := totalsResponse{sites[0].id, 1, 1, 45, 90}
+	for visit := range 30 {
+		if got := s.post(t, sites[0], "203.0.113.8", "Firefox", nil).totals(t); got != frozen {
+			t.Errorf("visit %d = %+v, want %+v", visit+1, got, frozen)
 		}
+	}
+	if a := s.post(t, sites[0], "203.0.113.8", "Firefox", nil); a.status != http.StatusTooManyRequests {
+		t.Errorf("visit 31 = %d %s, want 429", a.status, a.body)
+	}
+	a := s.post(t, sites[0], "203.0.113.9", "Firefox", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") })
+	if a.status != http.StatusForbidden || strings.TrimSpace(a.body) != `{"error":"origin_not_allowed"}` {
+		t.Errorf("visit from another website = %d %s, want 403", a.status, a.body)
 	}
 	s.wantCounts(t, sites[0], 1, 1)
 }

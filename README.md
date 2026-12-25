@@ -211,7 +211,7 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | `400` | Invalid date, date range or body, an unknown URL parameter, or an encoded character in the path |
 | `401` | Private analytics requested without a valid key for that site (*planned*) |
 | `403` | Visit sent from an unregistered origin |
-| `404` | Unknown or unverified site ID, or a visit to a paused site |
+| `404` | Unknown or unverified site ID |
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded |
 | `500` | The service failed; the visit may not have been counted |

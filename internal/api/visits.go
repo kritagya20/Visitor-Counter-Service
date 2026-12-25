@@ -67,10 +67,6 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	if site.Paused {
-		fail(w, r, visits.ErrUnknownSite)
-		return
-	}
 	// This stops other websites. Scripts can fake an origin.
 	if r.Header.Get("Origin") != site.Origin {
 		writeError(w, http.StatusForbidden, "origin_not_allowed")
@@ -87,8 +83,8 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var totals store.Totals
-	if visits.IsBot(r.UserAgent()) {
-		// The answer looks like any other, so nobody learns that they were not counted.
+	if site.Paused || visits.IsBot(r.UserAgent()) {
+		// The answer looks like any other, so a bot does not learn that it was not counted.
 		totals, err = h.db.SiteTotals(r.Context(), site.ID)
 	} else {
 		totals, err = h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
