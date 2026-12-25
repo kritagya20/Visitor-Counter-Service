@@ -35,7 +35,7 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Summary endpoint | Built |
 | Rate limits and traffic caps for each network address | Built |
 | Bot filter | Built |
-| `pause-site`, `resume-site` and `set-site` admin commands | Built |
+| `pause-site`, `resume-site`, `set-site` and `check-traffic` admin commands | Built |
 | `SERVICE_PAUSED` switch for the whole service | Built |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
@@ -226,7 +226,7 @@ Public totals are cached for 15 seconds, so they can be slightly behind.
 
 The service has no sign-in, sign-up or user accounts. What someone can do depends on their role.
 
-Today the operator can add their own sites with `add-own-site`, and stop and restart counting with `pause-site` and `resume-site`. A paused site still shows its last totals. The rest of this section is *planned*.
+Today the operator can add their own sites with `add-own-site`, and stop and restart counting with `pause-site` and `resume-site`. A paused site still shows its last totals. `check-traffic` fails if a site had more than 200 views yesterday and more than 5 times its average of the week before; add `-details` to see which one. The rest of this section is *planned*.
 
 | Role | How they get access | What they can do |
 | --- | --- | --- |

@@ -21,6 +21,7 @@ const usage = `Manage the sites that the service counts. Needs ADMIN_DATABASE_UR
 
 Commands:
   add-own-site          Add a site that you own, without an ownership check
+  check-traffic         Fail if a site had unusual traffic yesterday
   pause-site            Stop counting visits to a site; its totals stay readable
   resume-site           Count visits to a paused site again
   set-site              Change some of a site's settings
@@ -58,6 +59,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "add-own-site":
 		return addOwnSite(ctx, args[1:], out)
+	case "check-traffic":
+		return checkTraffic(ctx, args[1:], out)
 	case "pause-site":
 		return changeState(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
 	case "resume-site":
