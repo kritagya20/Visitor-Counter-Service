@@ -13,7 +13,9 @@ func TestBadPathsAreRefused(t *testing.T) {
 	const (
 		visit   = "POST /v1/sites/{siteId}/visits"
 		summary = "GET /v1/sites/{siteId}/summary"
+		unknown = `{"error":"unknown_site"}`
 		encoded = `{"error":"bad_request"}`
+		noRoute = "404 page not found"
 	)
 	for _, tt := range []struct {
 		method, target string
@@ -21,12 +23,28 @@ func TestBadPathsAreRefused(t *testing.T) {
 		wantBody       string
 		wantRoute      string
 	}{
+		{"POST", "/v1/sites/./visits", 404, unknown, visit},
+		{"POST", "/v1/sites/../visits", 404, unknown, visit},
+		{"POST", "/v1/sites//visits", 404, unknown, visit},
+		{"GET", "/v1/sites/./summary", 404, unknown, summary},
+		{"GET", "/v1/sites/../summary", 404, unknown, summary},
+		{"GET", "/v1/sites//summary", 404, unknown, summary},
+
+		{"POST", "/v1/sites/portfolio//visits", 404, noRoute, ""},
+		{"POST", "/v1//sites/portfolio/visits", 404, noRoute, ""},
+		{"GET", "/v1/sites/portfolio/./summary", 404, noRoute, ""},
+		{"GET", "/v1/sites/other/../portfolio/summary", 404, noRoute, ""},
+		{"GET", "/v1/../health", 404, noRoute, ""},
+		{"GET", "/v1/sites/portfolio/summary/", 404, noRoute, ""},
+
 		{"POST", "/v1/sites/portfoli%6F/visits", 400, encoded, visit},
 		{"POST", "/v1/sites/portfoli%6f/visits", 400, encoded, visit},
 		{"POST", "/v1/sites/portfolio/%76isits", 400, encoded, visit},
 		{"POST", "/v1/sites/portfolio%2F/visits", 400, encoded, visit},
 		{"POST", "/v1/sites/%2E%2E/visits", 400, encoded, visit},
+		{"POST", "/v1/sites/../%76isits", 400, encoded, visit},
 		{"GET", "/v1/sites/%2E/summary", 400, encoded, summary},
+		{"GET", "/v1/sites//%73ummary", 400, encoded, summary},
 	} {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
 			db := &fakeDB{}

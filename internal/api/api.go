@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /v1/sites/{siteId}/summary", h.summary)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
-	return withTimeout(withoutCaching(withLogging(logger, mux)))
+	return withTimeout(withoutCaching(withoutRedirects(withLogging(logger, mux))))
 }
 
 // withTimeout gives every request a time limit, so none waits on the database for long. The limit replaces
@@ -55,6 +56,30 @@ func withoutCaching(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
+	})
+}
+
+// withoutRedirects stops the router from tidying paths such as /v1/sites/../visits, which it does with a
+// redirect. An empty part, "." or ".." becomes "_", which is never a valid name, so the usual 404 follows.
+func withoutRedirects(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest, found := strings.CutPrefix(r.URL.EscapedPath(), "/v1/")
+		if !found {
+			next.ServeHTTP(w, r)
+			return
+		}
+		parts := strings.Split(rest, "/")
+		for i, part := range parts {
+			if part == "" || part == "." || part == ".." {
+				parts[i] = "_"
+			}
+		}
+		// The router compares the encoded form, so both forms must change. The caller's request stays as it is.
+		changed := *r
+		changed.URL = new(*r.URL)
+		changed.URL.RawPath = "/v1/" + strings.Join(parts, "/")
+		changed.URL.Path, _ = url.PathUnescape(changed.URL.RawPath) // cannot fail: EscapedPath is always valid
+		next.ServeHTTP(w, &changed)
 	})
 }
 
