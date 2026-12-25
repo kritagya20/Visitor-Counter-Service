@@ -28,6 +28,8 @@ type totalsResponse struct {
 
 // recordVisit counts one page load. The checks that need no database come first.
 func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
+	// The allowed origin differs per site, so caches must keep the answers apart.
+	w.Header().Set("Vary", "Origin")
 	if r.URL.RawQuery != "" {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
@@ -70,7 +72,7 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, totalsResponse{
+	writeJSON(w, http.StatusOK, "no-store", totalsResponse{
 		SiteID:         site.ID,
 		TotalViews:     totals.TotalViews,
 		UniqueVisitors: totals.UniqueVisitors,
@@ -105,15 +107,13 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 
 // writeError sends one of the error codes listed in openapi.yaml.
 func writeError(w http.ResponseWriter, status int, code string) {
-	writeJSON(w, status, map[string]string{"error": code})
+	writeJSON(w, status, "no-store", map[string]string{"error": code})
 }
 
-// writeJSON sends a response that is never cached.
-func writeJSON(w http.ResponseWriter, status int, body any) {
+// writeJSON sends a response as JSON.
+func writeJSON(w http.ResponseWriter, status int, cacheControl string, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	// The allowed origin differs per site, so caches must keep the answers apart.
-	w.Header().Set("Vary", "Origin")
+	w.Header().Set("Cache-Control", cacheControl)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body) // nothing useful to do if the client hung up
 }

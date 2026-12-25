@@ -88,6 +88,9 @@ func TestRecordVisit(t *testing.T) {
 			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" && got != testOrigin {
 				t.Errorf("Access-Control-Allow-Origin = %q", got)
 			}
+			if got := rec.Header().Get("Vary"); got != "Origin" {
+				t.Errorf("Vary = %q, want Origin", got)
+			}
 			if tt.wantStatus == 200 && rec.Header().Get("Access-Control-Allow-Origin") != testOrigin {
 				t.Error("the site's own page cannot read the response")
 			}
