@@ -39,7 +39,7 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | `SERVICE_PAUSED` switch for the whole service | Built |
 | Ownership checks, read keys and analytics | Built |
 | `export` and `import` admin commands | Built |
-| Load tests | Built; the results are not published yet |
+| Load tests | Built; [results from one computer](loadtest/README.md#results) |
 | Release, daily traffic check and weekly export through GitHub Actions | Built; their scripts are tested locally, but the jobs have never run on GitHub |
 | Ownership check of a real site, by file or DNS | Built; tested only with local stand-ins |
 | Public service on Vercel and Neon: edge cache, firewall rule, address and country headers, speed | Not live yet; only the live service can prove these |
