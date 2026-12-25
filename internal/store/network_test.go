@@ -17,7 +17,8 @@ const visitTimeout = 5 * time.Second
 // proxy stands between the store and the real database, and can fail the way a network does: silently.
 type proxy struct {
 	target  string
-	swallow atomic.Bool // new connections are accepted, but never answered
+	swallow atomic.Bool   // new connections are accepted, but never answered
+	delay   time.Duration // added to everything sent in either direction
 
 	mu    sync.Mutex
 	dead  *atomic.Bool // shared by the connections opened since the last cut
@@ -27,6 +28,11 @@ type proxy struct {
 // openThroughProxy connects as the API's account, with the proxy in between.
 func openThroughProxy(t *testing.T) (*proxy, *Store) {
 	t.Helper()
+	return openThroughSlowProxy(t, 0)
+}
+
+func openThroughSlowProxy(t *testing.T, delay time.Duration) (*proxy, *Store) {
+	t.Helper()
 	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,7 @@ func openThroughProxy(t *testing.T) (*proxy, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &proxy{target: address.Host, dead: new(atomic.Bool)}
+	p := &proxy{target: address.Host, dead: new(atomic.Bool), delay: delay}
 	go p.serve(listener)
 
 	address.Host = listener.Addr().String()
@@ -76,13 +82,13 @@ func (p *proxy) serve(listener net.Listener) {
 		p.mu.Lock()
 		p.conns = append(p.conns, database)
 		p.mu.Unlock()
-		go forward(database, client, dead)
-		go forward(client, database, dead)
+		go forward(database, client, dead, p.delay)
+		go forward(client, database, dead, p.delay)
 	}
 }
 
 // forward passes bytes on until the connection dies. After that it drops them and tells nobody.
-func forward(to, from net.Conn, dead *atomic.Bool) {
+func forward(to, from net.Conn, dead *atomic.Bool, delay time.Duration) {
 	buffer := make([]byte, 4096)
 	for {
 		n, err := from.Read(buffer)
@@ -96,6 +102,7 @@ func forward(to, from net.Conn, dead *atomic.Bool) {
 			_ = to.Close()
 			return
 		}
+		time.Sleep(delay)
 		_, _ = to.Write(buffer[:n]) // a failed write also ends the next read
 	}
 }
@@ -170,6 +177,55 @@ func TestVisitReplacesSilentlyDeadConnections(t *testing.T) {
 		t.Logf("visit %d took %v", visit+1, time.Since(began))
 	}
 	db.wantCounts(t, site, 2, 1)
+}
+
+// Every check of a connection fails here, so only a new connection that is used without one can answer.
+func TestReadsWorkWhenEachTripIsSlow(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	site := db.addSite(t)
+	_, s := openThroughSlowProxy(t, pingTimeout*6/10) // so there and back takes longer than a check may
+	for read := range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)
+		_, err := s.SiteTotals(ctx, site.ID)
+		cancel()
+		if err != nil {
+			t.Errorf("read %d: %v", read+1, err)
+		}
+	}
+}
+
+// A caller who leaves while connecting leaves a new connection behind, which can die before anyone uses it.
+func TestUnusedNewConnectionIsCheckedLater(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	site := db.addSite(t)
+	p, s := openThroughSlowProxy(t, 20*time.Millisecond)
+	ctx, leave := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer leave()
+	if err := s.Ping(ctx); err == nil {
+		t.Fatal("the caller did not leave while connecting")
+	}
+	for end := time.Now().Add(visitTimeout); s.pool.Stat().IdleConns() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the connection was never opened")
+		}
+	}
+	for _, conn := range s.pool.AcquireAllIdle(t.Context()) {
+		data := conn.Conn().PgConn().CustomData()
+		opened, isNew := data[openedAt].(time.Time)
+		if !isNew {
+			t.Error("the connection was used already")
+		}
+		data[openedAt] = opened.Add(-justOpened) // as if this much time had passed
+		conn.Release()
+	}
+	p.cut()
+	ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)
+	defer cancel()
+	if _, err := s.SiteTotals(ctx, site.ID); err != nil {
+		t.Errorf("first read: %v", err)
+	}
 }
 
 // A database that restarts or goes to sleep ends its connections, and the next requests can arrive at once.

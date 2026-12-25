@@ -38,7 +38,8 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	}
 	cfg.MaxConns = maxConns
 	cfg.PingTimeout = pingTimeout
-	cfg.ShouldPing = alwaysPing
+	cfg.AfterConnect = noteOpened
+	cfg.ShouldPing = shouldPing
 	cfg.ConnConfig.ConnectTimeout = connectTimeout
 	cfg.BeforeClose = hangUp
 
@@ -49,10 +50,27 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	return &Store{pool: pool}, nil
 }
 
-// alwaysPing checks a connection before every use. By default pgxpool trusts one that was used within the last
+// openedAt is the key under which a connection remembers when it was opened, until its first use.
+const openedAt = "opened at"
+
+// justOpened is how long a new connection counts as working without a check.
+const justOpened = 100 * time.Millisecond
+
+// noteOpened stores the time on a new connection.
+func noteOpened(_ context.Context, conn *pgx.Conn) error {
+	conn.PgConn().CustomData()[openedAt] = time.Now()
+	return nil
+}
+
+// shouldPing checks a connection before every use. By default pgxpool trusts one that was used within the last
 // second, but a database can restart in less. Trying another connection is safe: no query was sent yet.
-func alwaysPing(context.Context, pgxpool.ShouldPingParams) bool {
-	return true
+// Only a connection that was opened a moment ago skips the check. Otherwise a slow network, where every check
+// fails, would allow no request at all.
+func shouldPing(_ context.Context, params pgxpool.ShouldPingParams) bool {
+	data := params.Conn.PgConn().CustomData()
+	opened, isNew := data[openedAt].(time.Time)
+	delete(data, openedAt)
+	return !isNew || time.Since(opened) >= justOpened
 }
 
 // hangUp closes the socket of a connection that pgx has given up. Otherwise pgx waits up to 15 seconds
