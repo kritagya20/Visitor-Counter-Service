@@ -16,8 +16,12 @@ var (
 	StatsPerMinute  = Limit{Name: "stats_minute", Max: 5, Period: time.Minute}
 )
 
-// MaxViewsPerDay caps what one address adds to one site on a day in India.
-const MaxViewsPerDay = 500
+// MaxViewsPerDay caps what one address adds to one site on a day in India. The day ends at midnight there and not
+// after a fixed time, so this is no Limit.
+const (
+	MaxViewsPerDay  = 500
+	ViewsPerDayName = "views_day" // like the names above
+)
 
 // NewVisitorsPerWindow caps the unique visitors that one address adds to one site. Without it, a script could
 // look like many people by changing its browser name.

@@ -106,12 +106,12 @@ func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitor visit
 	// its rows in the same order, so no two can each wait for the other.
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var day time.Time
-		err := tx.QueryRow(ctx, useView, visitor.NetworkHash, "views_day", visits.MaxViewsPerDay).Scan(&day)
+		err := tx.QueryRow(ctx, useView, visitor.NetworkHash, visits.ViewsPerDayName, visits.MaxViewsPerDay).Scan(&day)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotCounted
 		}
 		if err != nil {
-			return fmt.Errorf("use views_day: %w", err)
+			return fmt.Errorf("use %s: %w", visits.ViewsPerDayName, err)
 		}
 		newUnique, err := countVisitor(ctx, tx, site, visitor)
 		if err != nil {
