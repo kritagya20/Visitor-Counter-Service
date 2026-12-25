@@ -462,9 +462,11 @@ The API is a standard Go server, so it can also run on other hosts.
 To open an export, unpack the downloaded zip file and decrypt it. Import it only if this worked, because OpenSSL can leave a damaged file behind:
 
 ```bash
-openssl cms -decrypt -binary -inform DER -in counts.cms -inkey backup-key.pem -out counts.json \
-  && go run ./cmd/admin import -in counts.json
-rm -f counts.json
+(
+  openssl cms -decrypt -binary -inform DER -in counts.cms -inkey backup-key.pem -out counts.json \
+    && go run ./cmd/admin import -in counts.json
+  rm -f counts.json
+)
 ```
 
 ## Limitations
