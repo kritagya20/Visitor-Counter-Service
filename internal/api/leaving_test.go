@@ -76,6 +76,7 @@ func TestVisitorsLeavingTogether(t *testing.T) {
 						r.RequestURI = "" // a client may not set it
 						r.Header.Set("Origin", sites[n].origin)
 						r.Header.Set(ipHeader, address)
+						r.Header.Set("User-Agent", "Firefox")
 						leaves := i%2 == 0
 						if leaves {
 							r = r.WithContext(ctx)
@@ -116,7 +117,7 @@ func TestVisitorsLeavingTogether(t *testing.T) {
 
 			// Nothing may stay locked or taken after the visitors are gone.
 			s.start(t)
-			got := s.post(t, sites[1], "198.51.100.200", "", nil).totals(t)
+			got := s.post(t, sites[1], "198.51.100.200", "Firefox", nil).totals(t)
 			if got.TotalViews != tt.wantViews+1 || got.UniqueVisitors != tt.wantOneUnique+1 {
 				t.Errorf("next visit returned %+v", got)
 			}

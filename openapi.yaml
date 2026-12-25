@@ -46,8 +46,8 @@ paths:
       responses:
         "200":
           description: >
-            The totals after this visit. The answer looks the same when the visit was not counted, because its
-            network address already added 500 views to this site today.
+            The totals after this visit. The answer looks the same when the visit was not counted, because the
+            caller is a known bot or its network address already added 500 views to this site today.
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }

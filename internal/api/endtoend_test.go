@@ -277,8 +277,8 @@ func TestSameVisitorOverHTTP(t *testing.T) {
 		{"IPv6", "2001:db8:1:2::1", "Firefox", 2},
 		{"same /64 block", "2001:DB8:1:2:ffff:ffff:ffff:ffff", "Firefox", 2},
 		{"next /64 block", "2001:db8:1:3::1", "Firefox", 3},
-		{"empty user agent", "203.0.113.7", "", 4},
-		{"empty user agent again", "203.0.113.7", "", 4},
+		{"another browser", "203.0.113.7", "Chrome", 4},
+		{"another browser again", "203.0.113.7", "Chrome", 4},
 		{"long user agent", "203.0.113.7", long, 5},
 		{"long user agent again", "203.0.113.7", long, 5},
 		{"long user agent with another end", "203.0.113.7", long + "x", 6},
@@ -290,6 +290,43 @@ func TestSameVisitorOverHTTP(t *testing.T) {
 		}
 	}
 	s.wantCounts(t, sites[0], int64(len(steps)), 6)
+}
+
+func TestBotsWriteNothing(t *testing.T) {
+	s, sites := startService(t, 1)
+	s.post(t, sites[0], "203.0.113.7", "Firefox", nil).totals(t)
+	want := totalsResponse{sites[0].id, 1, 1, 45, 90}
+	stored := func() (rows int) {
+		if err := s.owner.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM visitor_windows) + (SELECT count(*) FROM daily_totals)
+			+ (SELECT count(*) FROM traffic_limits WHERE limit_type IN ('views_day', 'uniques_window'))`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := stored()
+	for _, bot := range []string{"", "Googlebot/2.1", "HeadlessChrome/143.0", "curl/8.7.1", "CUBOT X30 Googlebot/2.1"} {
+		if got := s.post(t, sites[0], "203.0.113.8", bot, nil).totals(t); got != want {
+			t.Errorf("bot %q got %+v, want %+v", bot, got, want)
+		}
+	}
+	if after := stored(); after != before {
+		t.Errorf("bots changed the number of stored rows from %d to %d", before, after)
+	}
+	s.wantCounts(t, sites[0], 1, 1)
+
+	// Calling oneself a bot does not avoid the limit.
+	for range 25 {
+		s.post(t, sites[0], "203.0.113.8", "Googlebot/2.1", nil).totals(t)
+	}
+	if got := s.post(t, sites[0], "203.0.113.8", "Googlebot/2.1", nil); got.status != 429 {
+		t.Errorf("bot visit 31 = %d %s, want 429", got.status, got.body)
+	}
+	// Reading is still open to everybody.
+	if got := s.post(t, sites[0], "203.0.113.8", "Googlebot/2.1", func(r *http.Request) {
+		r.Method, r.URL.Path = "GET", "/v1/sites/"+sites[0].id+"/summary"
+	}).totals(t); got != want {
+		t.Errorf("summary for a bot = %+v, want %+v", got, want)
+	}
 }
 
 func TestCountsSurviveRestart(t *testing.T) {

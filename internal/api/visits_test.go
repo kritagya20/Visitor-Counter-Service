@@ -37,11 +37,13 @@ func TestRecordVisit(t *testing.T) {
 		loadErr      error
 		recordErr    error
 		limitErr     error
+		totalsErr    error
 		refuse       bool
 		wantStatus   int
 		wantBody     string
 		wantVisits   int
 		wantLoads    int
+		wantReads    int
 	}{
 		{name: "counted", target: path, wantStatus: 200, wantVisits: 1, wantLoads: 1,
 			wantBody: `{"siteId":"portfolio","totalViews":5,"uniqueVisitors":2,"refreshSeconds":30,"windowMinutes":60}`},
@@ -63,6 +65,16 @@ func TestRecordVisit(t *testing.T) {
 			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
 		{name: "bad IP header", target: path, change: func(r *http.Request) { r.Header.Set(ipHeader, "203.0.113.7, 203.0.113.8") },
 			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "bot", target: path, change: func(r *http.Request) { r.Header.Set("User-Agent", "Googlebot/2.1") }, wantStatus: 200, wantLoads: 1, wantReads: 1,
+			wantBody: `{"siteId":"portfolio","totalViews":5,"uniqueVisitors":2,"refreshSeconds":30,"windowMinutes":60}`},
+		{name: "bot without totals", target: path, change: func(r *http.Request) { r.Header.Del("User-Agent") }, totalsErr: dbErr,
+			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1, wantReads: 1},
+		{name: "bot over the limit", target: path, change: func(r *http.Request) { r.Header.Set("User-Agent", "Googlebot/2.1") }, refuse: true,
+			wantStatus: 429, wantBody: `{"error":"rate_limited"}`, wantLoads: 1},
+		{name: "bot from another origin", target: path, change: func(r *http.Request) {
+			r.Header.Set("User-Agent", "Googlebot/2.1")
+			r.Header.Set("Origin", "https://evil.example")
+		}, wantStatus: 403, wantBody: `{"error":"origin_not_allowed"}`, wantLoads: 1},
 		{name: "over the limit", target: path, refuse: true, wantStatus: 429, wantBody: `{"error":"rate_limited"}`, wantLoads: 1},
 		{name: "limit cannot be checked", target: path, limitErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
 		{name: "sites cannot be loaded", target: path, loadErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
@@ -71,7 +83,7 @@ func TestRecordVisit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db := &fakeDB{loadErr: tt.loadErr, recordErr: tt.recordErr, limitErr: tt.limitErr, refuse: tt.refuse}
+			db := &fakeDB{loadErr: tt.loadErr, recordErr: tt.recordErr, limitErr: tt.limitErr, totalsErr: tt.totalsErr, refuse: tt.refuse}
 			r := visitRequest(tt.target, tt.body)
 			if tt.change != nil {
 				tt.change(r)
@@ -86,11 +98,11 @@ func TestRecordVisit(t *testing.T) {
 			if got := strings.TrimSpace(rec.Body.String()); tt.wantBody != "" && got != tt.wantBody {
 				t.Errorf("body = %s, want %s", got, tt.wantBody)
 			}
-			if len(db.visitors) != tt.wantVisits || db.loads != tt.wantLoads {
-				t.Errorf("visits = %d, loads = %d, want %d and %d", len(db.visitors), db.loads, tt.wantVisits, tt.wantLoads)
+			if len(db.visitors) != tt.wantVisits || db.loads != tt.wantLoads || db.reads != tt.wantReads {
+				t.Errorf("visits = %d, loads = %d, reads = %d, want %d, %d and %d", len(db.visitors), db.loads, db.reads, tt.wantVisits, tt.wantLoads, tt.wantReads)
 			}
 			// Only a visit that passed every other check uses a unit.
-			if reached := tt.wantVisits > 0 || tt.refuse || tt.limitErr != nil; reached != (len(db.used) == 1) {
+			if reached := tt.wantVisits > 0 || tt.wantReads > 0 || tt.refuse || tt.limitErr != nil; reached != (len(db.used) == 1) {
 				t.Errorf("limits used = %v", db.used)
 			}
 			if got := rec.Header().Get("Cache-Control"); got != "no-store" {

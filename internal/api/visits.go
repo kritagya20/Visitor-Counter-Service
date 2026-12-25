@@ -86,7 +86,13 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 	if !h.withinLimit(w, r, visits.VisitsPerMinute, ip) {
 		return
 	}
-	totals, err := h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
+	var totals store.Totals
+	if visits.IsBot(r.UserAgent()) {
+		// The answer looks like any other, so nobody learns that they were not counted.
+		totals, err = h.db.SiteTotals(r.Context(), site.ID)
+	} else {
+		totals, err = h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
+	}
 	if err != nil {
 		fail(w, r, err)
 		return

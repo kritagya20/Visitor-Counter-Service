@@ -34,7 +34,8 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | `add-own-site` admin command and `/health` | Built |
 | Summary endpoint | Built |
 | Rate limits and traffic caps for each network address | Built |
-| Bot filter and pause switches | Planned |
+| Bot filter | Built |
+| Pause switches | Planned |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
 
@@ -63,7 +64,7 @@ Version 1 covers:
 
 For example, with a 1-hour window, one person who loads the site at 10:00, 10:20 and 11:05 adds 3 total views and 2 unique visitors.
 
-To limit fake traffic, each network address can add at most 20 new unique visitors per counting window and 500 views a day to a site. Anything above that is not counted.
+To limit fake traffic, each network address can add at most 20 new unique visitors per counting window and 500 views a day to a site. Anything above that is not counted. Known bots, headless browsers and requests without a browser signature are not counted either.
 
 ## Getting started
 
@@ -99,12 +100,13 @@ You need [Go](https://go.dev/doc/install), [Docker](https://docs.docker.com/get-
    go run ./cmd/admin add-own-site -id portfolio -origin http://localhost:5173
    ```
 
-5. Record a visit. In production, Vercel adds the address header itself:
+5. Record a visit. In production, Vercel adds the address header itself. The browser name is needed because plain `curl` counts as a bot:
 
    ```bash
    curl -X POST http://localhost:8080/v1/sites/portfolio/visits \
      -H "Origin: http://localhost:5173" \
-     -H "X-Vercel-Forwarded-For: 203.0.113.7"
+     -H "X-Vercel-Forwarded-For: 203.0.113.7" \
+     -A "Firefox"
    ```
 
 The API is now available at `http://localhost:8080`. Sharing one database account is fine locally; production uses two.
@@ -281,7 +283,7 @@ flowchart LR
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the finished API will do the following. The bot filter, pause switches and analytics are still *planned*.
+For each visit, the finished API will do the following. The pause switches and analytics are still *planned*.
 
 1. Checks the URL, input size, site and origin without using the database.
 2. Hashes the visitor's details and discards the IP address.
