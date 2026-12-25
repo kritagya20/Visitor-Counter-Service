@@ -1,0 +1,29 @@
+name: Check traffic
+
+# A failed run is the warning: GitHub sends an email about it.
+on:
+  schedule:
+    - cron: "17 1 * * *" # 06:47 in India, away from the busy start of the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Look for unusual traffic
+        # Everyone can read this log, so never add -details here.
+        run: go run ./cmd/admin check-traffic
+        env:
+          # The API's own account can read all that is needed, and cannot change settings or tables.
+          ADMIN_DATABASE_URL: ${{ secrets.DATABASE_URL }}

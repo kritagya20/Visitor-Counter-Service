@@ -4,10 +4,13 @@ A small Go API that counts total views and unique visitors for websites that hav
 
 Static sites have nowhere to store a visitor count. This service gives them one: the site sends a request when a page loads, and the API returns the updated totals to display. It sets no cookies and never stores IP addresses.
 
-It powers the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and other projects can read its public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
+This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
+
+> **Version 1 is built, but not live yet.** The API and its commands are tested on a local computer. The deployment, the GitHub jobs, Vercel, Neon and a check of a real site have not been tried yet; see [Status](#status).
 
 ## Contents
 
+- [Status](#status)
 - [Features](#features)
 - [How counting works](#how-counting-works)
 - [Getting started](#getting-started)
@@ -22,11 +25,32 @@ It powers the counter at the bottom of [my portfolio](https://kritagya20.github.
 - [Limitations](#limitations)
 - [Contributing](#contributing)
 
+## Status
+
+| Part | State |
+| --- | --- |
+| Record visits; count total views and unique visitors | Built |
+| Origin check, body size limit and input checks | Built |
+| `add-own-site` admin command and `/health` | Built |
+| Summary endpoint | Built |
+| Rate limits and traffic caps for each network address | Built |
+| Bot filter | Built |
+| `pause-site`, `resume-site`, `remove-site`, `set-site` and `check-traffic` admin commands | Built |
+| `SERVICE_PAUSED` switch for the whole service | Built |
+| Ownership checks, read keys and analytics | Built |
+| `export` and `import` admin commands | Built |
+| Load tests | Built; [results from one computer](loadtest/README.md#results) |
+| Release, daily traffic check and weekly export through GitHub Actions | Built; their scripts are tested locally, but the jobs have never run on GitHub |
+| Ownership check of a real site, by file or DNS | Built; tested only with local stand-ins |
+| Public service on Vercel and Neon: edge cache, firewall rule, address and country headers, speed | Not live yet; only the live service can prove these |
+
 ## Features
+
+Version 1 covers:
 
 - **Total views and unique visitors**, counted for the site as a whole
 - **Analytics** by day, country, device type and referrer
-- **Public totals** that need no API key and work from any website
+- **Totals for the site's own pages**, without an API key
 - **Private analytics by default**, readable only with that site's read key
 - **Ownership checks** before a new site is activated
 - **Accurate under load**: simultaneous visits are neither lost nor counted twice
@@ -45,7 +69,7 @@ It powers the counter at the bottom of [my portfolio](https://kritagya20.github.
 
 For example, with a 1-hour window, one person who loads the site at 10:00, 10:20 and 11:05 adds 3 total views and 2 unique visitors.
 
-To limit fake traffic, each network address can add at most 20 new unique visitors per counting window and 500 views a day. Anything above that is not counted.
+To limit fake traffic, each network address can add at most 20 new unique visitors per counting window and 500 views a day to a site. Anything above that is not counted. Known bots, headless browsers and requests without a browser signature are not counted either.
 
 ## Getting started
 
@@ -75,10 +99,19 @@ You need [Go](https://go.dev/doc/install), [Docker](https://docs.docker.com/get-
    go run ./cmd/server
    ```
 
-4. In another terminal with the same variables set, use the admin command to register a site and its allowed origin:
+4. In another terminal with the same variables set, add your site and its allowed origin:
 
    ```bash
-   go run ./cmd/admin -h
+   go run ./cmd/admin add-own-site -id portfolio -origin http://localhost:5173
+   ```
+
+5. Record a visit. In production, Vercel adds the address header itself. The browser name is needed because plain `curl` counts as a bot:
+
+   ```bash
+   curl -X POST http://localhost:8080/v1/sites/portfolio/visits \
+     -H "Origin: http://localhost:5173" \
+     -H "X-Vercel-Forwarded-For: 203.0.113.7" \
+     -A "Firefox"
    ```
 
 The API is now available at `http://localhost:8080`. Sharing one database account is fine locally; production uses two.
@@ -89,9 +122,11 @@ Record a visit when the page loads. The browser sends the `Origin` header itself
 
 ```js
 const API = "https://your-deployment.vercel.app";
+const referrer = document.referrer ? new URL(document.referrer).origin : "";
 
 const response = await fetch(`${API}/v1/sites/portfolio/visits`, {
   method: "POST",
+  body: JSON.stringify({ referrer }),
   signal: AbortSignal.timeout(5000),
 });
 
@@ -101,14 +136,17 @@ if (response.ok) {
 }
 ```
 
+The body is optional and says which website the visitor came from. Set no content type: `application/json` makes the browser ask for permission first, which this API does not answer.
+
 Run this after the page has rendered, and hide the counter if the request fails, so that an outage never affects the page.
 
-To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests.
+To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests. Give visitors a button to pause the updates too, as [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) asks.
 
-To read the totals from anywhere else:
+The totals are given only to the site's registered origin, so call the API directly from the page. A proxy on the page's own address does not work, because the browser then sends no `Origin`. To check the totals yourself:
 
 ```bash
-curl https://your-deployment.vercel.app/v1/sites/portfolio/summary
+curl -H "Origin: https://your-site.example" \
+  https://your-deployment.vercel.app/v1/sites/portfolio/summary
 ```
 
 To read a private site's analytics, send its read key from a backend:
@@ -122,13 +160,13 @@ Never put a read key in frontend code, where anyone can copy it.
 
 ## API
 
-[`openapi.yaml`](openapi.yaml) is the full reference.
+[`openapi.yaml`](openapi.yaml) describes the endpoints that are built. `GET /health` reports whether the API can reach its database.
 
-| Endpoint | Purpose | Access |
-| --- | --- | --- |
-| `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin |
-| `GET /v1/sites/{siteId}/summary` | Return the totals | Public |
-| `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it |
+| Endpoint | Purpose | Access | State |
+| --- | --- | --- | --- |
+| `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin | Built |
+| `GET /v1/sites/{siteId}/summary` | Return the totals | The site's registered origin | Built |
+| `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Built |
 
 ### Visits and summary
 
@@ -146,7 +184,9 @@ Both endpoints return the same response:
 
 ### Stats
 
-`from` and `to` are dates in `YYYY-MM-DD` format. A request can cover up to 365 days; without dates, it returns the last 30. Days follow India time (UTC+05:30).
+`from` and `to` are dates in `YYYY-MM-DD` format. Send both or none. A request can cover up to 365 days; without dates, it returns the 30 days that ended yesterday. Days follow India time (UTC+05:30).
+
+Only finished days count: today and later days show zeros. Today's views appear after midnight in India, while the totals above are always current.
 
 ```json
 {
@@ -172,30 +212,37 @@ Both endpoints return the same response:
 }
 ```
 
-Names with fewer than 5 views in the range are grouped as `other`, so a small count does not point to one person. At most 20 referrers are returned. Display names as plain text, never as links or HTML.
+Countries are two-letter codes. Devices are `desktop`, `mobile` or `tablet`. `direct` means that the visitor followed no link or came from the site itself. Anything that a visit does not say clearly is `unknown`.
+
+Names with fewer than 5 views in the range are grouped as `other`, so a small count does not point to one person. This protects one answer: comparing two ranges can still reveal a small group. At most 20 referrers are returned, and one day stores at most 100 different ones; the rest are `other`. Display names as plain text, never as links or HTML.
 
 ### Errors and limits
 
 | Status | Cause |
 | --- | --- |
-| `400` | Invalid date, date range or body, or an unknown URL parameter |
+| `400` | Invalid date, date range or body, an unknown URL parameter, or an encoded character in the path |
 | `401` | Private analytics requested without a valid key for that site |
-| `403` | Visit sent from an unregistered origin |
+| `403` | Visit or summary requested from an unregistered origin |
 | `404` | Unknown or unverified site ID |
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded |
-| `503` | Service paused by the operator |
+| `500` | The service failed; the visit may not have been counted |
+| `503` | Service paused by the operator, or `/health` cannot reach the database |
 
-Each network address can make 30 visit requests and 60 read requests a minute. Public responses are cached for 15 seconds, so totals can be slightly behind. Private analytics are never cached.
+Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. Analytics have their own limit of 5 requests a minute, and requests with a wrong or missing key use it up too.
+
+The totals are cached for 15 seconds, separately for each origin, so they can be slightly behind. The same holds for public analytics. Private analytics are never cached.
 
 ## Access and site ownership
 
-The service has no sign-in, sign-up or user accounts. What someone can do depends on their role:
+The service has no sign-in, sign-up or user accounts. What someone can do depends on their role.
+
+The operator stops and restarts counting with `pause-site` and `resume-site`. A paused site still shows its last totals. `check-traffic` fails if a site had more than 200 views yesterday and more than 5 times its average of the week before; add `-details` to see which one.
 
 | Role | How they get access | What they can do |
 | --- | --- | --- |
 | Visitor | Nothing needed | Be counted and see the totals |
-| Public | Nothing needed | Read any verified site's totals, and analytics that an owner has made public |
+| Public | Nothing needed | Read analytics that an owner has made public |
 | Site owner | A read key, sent with each request | Read their own site's private analytics |
 | Operator | The admin command, which needs `ADMIN_DATABASE_URL` | Add, verify, pause and remove sites; change settings; issue and cancel keys |
 
@@ -203,16 +250,49 @@ The service has no sign-in, sign-up or user accounts. What someone can do depend
 
 A site ID is visible in the page source, so it does not prove ownership. The operator, who runs the deployment, adds each site:
 
-1. The admin command creates the site as pending, with a random code that is valid for 7 days.
-2. The owner publishes the code as a file on the site or as a DNS record.
-3. The admin command checks the code and activates the site. Nothing is counted before this.
-4. The operator sends the owner a read key through a private channel.
+1. The admin command creates the site as pending, and prints a random code that is valid for 7 days:
 
-The operator's own sites skip the code.
+   ```bash
+   go run ./cmd/admin add-site -id example -origin https://example.com
+   ```
+
+2. The owner publishes the code in one of two places:
+
+   | Place | Where | Text |
+   | --- | --- | --- |
+   | File | `https://example.com/visitor-counter-verification.txt` | The code |
+   | DNS | A TXT record at `_visitor-counter.example.com` | `visitor-counter-verification=` and the code |
+
+3. The admin command checks the code and activates the site. Nothing is counted before this. Use `-method dns` for the DNS record:
+
+   ```bash
+   go run ./cmd/admin verify-site -id example -method file
+   ```
+
+4. The operator makes a read key and sends it to the owner through a private channel. This checks the code once more and uses it up, so the owner removes it only afterwards:
+
+   ```bash
+   go run ./cmd/admin issue-key -id example -method file
+   ```
+
+The check needs `https://` and the usual port, follows no redirects, and connects only to public addresses. `new-code` replaces a code that is lost or too old. The operator's own sites, added with `add-own-site`, skip the code.
+
+To delete a site with all its counts and keys for good, repeat its ID: `go run ./cmd/admin remove-site -id example -confirm example`.
+
+### Backups
+
+`export` saves the settings and counts of all sites in a file, without any key, code or visitor data. `import` restores such a file, but only into a database without sites, and refuses one that is incomplete or whose counts do not add up:
+
+```bash
+go run ./cmd/admin export -out counts.json
+go run ./cmd/admin import -in counts.json
+```
+
+After a restore, owners need new read keys, and pending sites need new codes.
 
 ### Read keys
 
-A read key works for one site and can only read. It is shown once, and the database keeps only its hash. A cancelled key stops working immediately, and ownership is checked again before a replacement is issued.
+A read key works for one site and can only read. It is shown once, and the database keeps only its hash. `cancel-key` stops it immediately. To replace it, run `new-code`, let the owner publish the new code, and run `issue-key -replace`: ownership is checked again, and the old key stops at the same moment.
 
 ## Configuration
 
@@ -223,12 +303,12 @@ A read key works for one site and can only read. It is shown once, and the datab
 | `DATABASE_URL` | PostgreSQL connection for the API, using an account that cannot change the schema |
 | `ADMIN_DATABASE_URL` | PostgreSQL connection for migrations and admin commands. Never set it on the API host |
 | `VISITOR_HASH_KEY` | Secret key used to hash visitor and network identifiers |
-| `SERVICE_PAUSED` | Pauses the whole service after a redeploy |
+| `SERVICE_PAUSED` | Set to `true` to pause the whole service after a redeploy. Every request then gets `503`, without using the database |
 | `PORT` | Port the server listens on; set by the host in production |
 
 ### Site settings
 
-Settings are stored with each site and changed through `cmd/admin`. The API does not accept them from the browser, because a visitor could otherwise shorten the window and inflate the count.
+Settings are stored with each site and chosen when it is added through `cmd/admin`. To change some of them later, run for example `go run ./cmd/admin set-site -id portfolio -refresh 60 -window 120`. The API does not accept them from the browser, because a visitor could otherwise shorten the window and inflate the count.
 
 | Setting | Allowed values | Default |
 | --- | --- | --- |
@@ -236,25 +316,25 @@ Settings are stored with each site and changed through `cmd/admin`. The API does
 | Counting window | 15 minutes to 24 hours | 1 hour |
 | Analytics visibility | Private or public | Private |
 
-Changes take effect within about a minute, without a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are.
+A change takes effect within about a minute, without a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are. After analytics become private, cached answers can be read for about 20 seconds more.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     S["Registered website"] -->|"record visits, read totals"| E["Vercel firewall and edge cache"]
-    O["Other projects"] -->|"read totals, or analytics with a key"| E
+    O["Other projects"] -->|"read analytics with a key"| E
     E -->|"visits, private and uncached reads"| A["Go API"]
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the API:
+For each visit, the API does the following.
 
 1. Checks the URL, input size, site and origin without using the database.
-2. Returns the current totals without counting if the visitor is a known bot or the site is paused.
-3. Hashes the visitor's details and discards the IP address.
-4. Checks the rate limit and traffic caps.
-5. Updates the counting window, totals and daily analytics in one transaction.
+2. Hashes the visitor's details and discards the IP address.
+3. Checks the rate limit.
+4. Returns the current totals without counting if the visitor is a known bot or the site is paused.
+5. Checks the traffic caps, then updates the counting window, totals and daily analytics in one transaction.
 
 PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLICT` statement. It locks the visitor's row, so simultaneous requests from one person cannot both count as unique.
 
@@ -270,19 +350,19 @@ PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLIC
 
 ```text
 cmd/server/          Starts the HTTP server
-cmd/admin/           Adds, verifies and pauses sites; manages keys and settings
+cmd/admin/           Manages sites and their keys, and saves and restores the counts
 internal/api/        Routes, validation and responses
-internal/access/     Ownership checks and read keys
-internal/visits/     Counting rules and traffic caps
+internal/access/     Ownership check, codes and read keys
+internal/visits/     Counting rules, traffic limits, site settings and hashing
+internal/config/     Environment variables
 internal/store/      SQL queries
 migrations/          Database schema versions
-loadtest/            k6 scripts
+loadtest/            Load tests with k6
+.github/             Checks, release and scheduled jobs
 openapi.yaml         API reference
 docker-compose.yml   Local PostgreSQL
-vercel.json          Region and build settings
+vercel.json          Region, build and deployment settings
 ```
-
-The React counter component lives in the portfolio's own repository.
 
 ## Privacy and security
 
@@ -290,14 +370,14 @@ The React counter component lives in the portfolio's own repository.
 | --- | --- |
 | Totals and daily counts | Permanently |
 | Visitor identifier | As a keyed hash (HMAC-SHA256). It expires with the counting window and is deleted when a later visit is recorded |
-| IP address | Never stored in readable form or logged. Traffic limits use a keyed hash that expires within 24 hours and is deleted when a later visit is recorded |
-| Read key | Hash only |
-| Referrer | Domain only, never the full URL |
+| IP address | Never stored in readable form or logged. The traffic limits use a keyed hash that expires within 24 hours and is deleted when a later visit is recorded |
+| Read key and verification code | Hash only |
+| Country, device and referrer | Only as numbers for each day. Of the referrer only the domain, never the full URL |
 
 - `DATABASE_URL`, `ADMIN_DATABASE_URL` and `VISITOR_HASH_KEY` are secrets. Keep them out of the repository and logs.
 - Private analytics are sent with `Cache-Control: private, no-store` and cannot be requested from another website's frontend.
-- The IP address and country come only from headers set by Vercel, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
-- The origin check stops other websites from recording visits, but scripts can fake an origin. The firewall and traffic caps reduce this abuse; they cannot remove it entirely.
+- The IP address and the country come only from headers set by Vercel, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
+- The origin check stops other websites from recording visits or showing a site's totals, but scripts can fake an origin. The traffic caps and a firewall rule reduce this abuse; they cannot remove it entirely.
 
 ## Development
 
@@ -307,17 +387,87 @@ Run the tests:
 go test ./...
 ```
 
-Integration tests run against a real PostgreSQL database and cover simultaneous visits. Start it with `docker compose up -d` first.
+Integration tests run against a real PostgreSQL database and cover simultaneous visits. They are skipped unless `TEST_DATABASE_URL` points to a migrated database. Never use the live one:
 
-The [k6](https://k6.io/) scripts in `loadtest/` measure performance. Run them locally or against a separate test database, because they add to the counts of whichever database they reach. Raise the traffic caps for these runs.
+```bash
+export TEST_DATABASE_URL="$DATABASE_URL"
+go test -race -count=1 ./...
+```
+
+The [load tests](loadtest/README.md) use [k6](https://k6.io/) and run only on your own computer, never against the live service. The traffic caps stay on, and the load comes from many made-up addresses.
 
 ## Deployment
 
-The API runs on [Vercel](https://vercel.com/docs/functions/runtimes/go) with a [Neon](https://neon.com/) PostgreSQL database, both in Singapore to keep queries fast.
+The API is designed to run on [Vercel](https://vercel.com/docs/functions/runtimes/go) with a [Neon](https://neon.com/) PostgreSQL database, both in Singapore to keep queries fast.
 
-GitHub Actions checks formatting, linting and tests on every pull request, and scans for leaked secrets and vulnerable packages. A daily job warns about unusual traffic. A merge to `main` runs the tests again, applies the migrations, deploys the API and then checks the live summary endpoint.
+GitHub Actions checks formatting, `go vet`, migrations and tests on every pull request, and scans for leaked secrets and vulnerable packages. A merge to `main` starts a release:
 
-To deploy your own copy, set `DATABASE_URL` and `VISITOR_HASH_KEY` in your Vercel project, run the migrations with `ADMIN_DATABASE_URL`, add a Vercel firewall rate-limiting rule and register your site. The API is a standard Go server, so it can also run on other hosts.
+1. Run the same checks again.
+2. Apply the migrations.
+3. Build the new version without making it live, and read the totals from it.
+4. Make it live, and read the totals once more.
+
+If a step fails, the later ones do not run. Vercel does not deploy by itself, because the migrations must come first.
+
+Two more jobs run on a schedule. One fails when a site had [unusual traffic](#access-and-site-ownership) the day before. GitHub can send an email about a failed run, if your notification settings allow it. The other saves an encrypted export every week and keeps it for 90 days. [Set them up](#automatic-releases) after the first deployment.
+
+To deploy your own copy:
+
+1. Run the migrations with `ADMIN_DATABASE_URL`, as in [Getting started](#getting-started). They create the account `counter_api`, which can record visits but cannot change the schema.
+2. That account cannot log in yet. As the owner of the database, allow it and choose a long random password:
+
+   ```sql
+   ALTER ROLE counter_api LOGIN PASSWORD 'your-long-random-password';
+   ```
+
+3. In your Vercel project, set `VISITOR_HASH_KEY`, and set `DATABASE_URL` with the user `counter_api` and that password. Never use the owner's account here, because the API would then be able to change or delete everything.
+4. In the Vercel project, open **Firewall**, choose **Configure** and **+ New Rule**, and create one rule:
+
+   | Field | Value |
+   | --- | --- |
+   | If | Request Path, Starts with, `/` |
+   | Then | Rate Limit, Fixed Window |
+   | Time window and request limit | 60 seconds, 120 requests |
+   | Key | IP |
+   | Action | Too Many Requests (429) |
+
+   Save it, then choose **Review Changes** and **Publish**. It stops floods before they reach the API. Vercel counts [separately in each region](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting), so the API's own limits are still needed.
+5. Register your site with `add-own-site`.
+6. Deploy from a new clone, so that no local file with secrets is uploaded: `npx vercel deploy --prod`.
+
+To stop counting for one site, use `pause-site`. To stop the whole service, set `SERVICE_PAUSED` to `true` and redeploy.
+
+The API is a standard Go server, so it can also run on other hosts.
+
+### Automatic releases
+
+1. In `.github/scripts/release.sh`, set the address of your deployment and the ID of the site that the release reads.
+2. Make a key pair for the weekly export, with OpenSSL 3. Add `backup-cert.pem` to the repository. Keep `backup-key.pem` and its passphrase offline: without them, nobody can open an export. The job fails until the certificate is there.
+
+   ```bash
+   openssl req -x509 -newkey rsa:4096 -keyout backup-key.pem -out backup-cert.pem \
+     -days 3650 -subj "/CN=visitor-counter-backup"
+   ```
+
+3. In the GitHub repository, create an environment named `production`. Allow only the branch `main`, and require no reviewer, because the scheduled jobs would wait for one. Add these to the environment, not to the repository:
+
+   | Name | Kind | Value |
+   | --- | --- | --- |
+   | `ADMIN_DATABASE_URL` | Secret | The database owner's account, with Neon's direct address |
+   | `DATABASE_URL` | Secret | The account `counter_api`, for the two scheduled jobs |
+   | `VERCEL_TOKEN` | Secret | A token for this one Vercel project |
+   | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Secret | The IDs of your Vercel account and project |
+   | `CHECK_ORIGIN` | Variable | The registered origin of the site that the release reads |
+
+To open an export, unpack the downloaded zip file and decrypt it. Import it only if this worked, because OpenSSL can leave a damaged file behind:
+
+```bash
+(
+  openssl cms -decrypt -binary -inform DER -in counts.cms -inkey backup-key.pem -out counts.json \
+    && go run ./cmd/admin import -in counts.json
+  rm -f counts.json
+)
+```
 
 ## Limitations
 
@@ -325,7 +475,7 @@ To deploy your own copy, set `DATABASE_URL` and `VISITOR_HASH_KEY` in your Verce
 - **Counts cover the whole site.** There are no per-page counts.
 - **There is no dashboard, sign-in or sign-up.** Site owners ask the operator to add their site or change its settings.
 - **A determined attacker can inflate the count** by using many IP addresses.
-- **Shared networks can be undercounted.** Many people behind one mobile or office address share its traffic caps.
+- **Shared networks can be undercounted.** Many people behind one mobile or office address will share its traffic caps.
 
 ## Contributing
 

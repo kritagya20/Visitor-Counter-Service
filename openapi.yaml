@@ -1,0 +1,258 @@
+openapi: 3.1.0
+info:
+  title: Visitor Counter Service
+  version: 1.0.0
+  description: Counts total views and unique visitors for websites that have no backend.
+servers:
+  - url: https://visitor-counter-service.vercel.app
+# Nothing needs a key unless it says so itself.
+security: []
+paths:
+  /v1/sites/{siteId}/stats:
+    get:
+      operationId: readStats
+      summary: Read a site's analytics for a range of days
+      description: >
+        A private site needs its read key, which only a backend may send. For a public site, any website may
+        call this without a key. The days follow India time (UTC+05:30), and only finished days count: today and
+        later days have zeros. Without dates, the answer covers the 30 days that ended yesterday. Send both dates or
+        none, without encoded characters. One network address can make 5 requests a minute that the cache does
+        not answer. Requests with a wrong or missing key count too.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+        - name: from
+          in: query
+          description: The first day. The range has at most 365 days, both ends included.
+          schema: { type: string, format: date, example: "2026-12-01" }
+        - name: to
+          in: query
+          description: The last day
+          schema: { type: string, format: date, example: "2026-12-22" }
+      security:
+        - {}
+        - readKey: []
+      responses:
+        "200":
+          description: The site's analytics
+          headers:
+            Cache-Control:
+              description: The shared cache keeps only a public site's answer
+              schema: { type: string, enum: ["public, max-age=0, s-maxage=15", "private, no-store"] }
+            Access-Control-Allow-Origin:
+              description: Only for a public site
+              schema: { type: string, const: "*" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401":
+          description: The site is private, and the request has no key or a wrong one
+          headers:
+            Cache-Control:
+              schema: { type: string, const: "private, no-store" }
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/sites/{siteId}/summary:
+    get:
+      operationId: readSummary
+      summary: Read a site's totals without counting a visit
+      description: >
+        Only the site's own pages may call this. The browser sends the Origin header itself, and it must match
+        the origin registered for the site. The answer can be 15 seconds old. It takes no URL parameters and no
+        encoded characters in the path. A paused site keeps its last totals. One network address can make 60
+        requests a minute that the cache does not answer.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+      responses:
+        "200":
+          description: The site's totals
+          headers:
+            Cache-Control:
+              schema: { type: string, const: "public, max-age=0, s-maxage=15" }
+            Access-Control-Allow-Origin:
+              description: The site's registered origin
+              schema: { type: string, example: "https://example.com" }
+            Vary:
+              schema: { type: string, const: Origin }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Totals" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/sites/{siteId}/visits:
+    post:
+      operationId: recordVisit
+      summary: Record a page load and return the new totals
+      description: >
+        Call this once when a page loads. The browser sends the Origin header itself, and it must match
+        the origin registered for the site. A repeated call counts as another view. It takes no URL
+        parameters and no encoded characters in the path. One network address can make 30 requests a minute
+        to all sites together. To one site it adds at most 500 views a day, and 20 unique visitors in one
+        counting window. Send the body as plain text, without a content type of its own; it is always read as
+        JSON.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+      requestBody:
+        required: false
+        description: At most 2,048 bytes. Without a body, the visit counts and its referrer is unknown.
+        content:
+          text/plain:
+            schema: { $ref: "#/components/schemas/Visit" }
+          application/json:
+            schema: { $ref: "#/components/schemas/Visit" }
+      responses:
+        "200":
+          description: >
+            The totals after this visit. The answer looks the same when the visit was not counted, because the
+            site is paused, the caller is a known bot, or its network address already added 500 views to this
+            site today.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Totals" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /health:
+    get:
+      operationId: health
+      summary: Check that the service can reach its database
+      responses:
+        "200":
+          description: Working
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+        "400":
+          description: The URL has a parameter or an encoded character, and this endpoint takes neither
+          content:
+            text/plain:
+              schema: { type: string, const: bad request }
+        "500": { $ref: "#/components/responses/Error" }
+        "503":
+          description: The database cannot be reached, or the operator has paused the whole service
+          content:
+            text/plain:
+              schema: { type: string, const: unavailable }
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  securitySchemes:
+    readKey:
+      type: http
+      scheme: bearer
+      description: The site's read key, which starts with vck_
+  parameters:
+    SiteId:
+      name: siteId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+      example: portfolio
+  responses:
+    Error:
+      description: The request was refused or failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Visit:
+      type: [object, "null"]
+      additionalProperties: false
+      properties:
+        referrer:
+          type: [string, "null"]
+          description: >
+            The origin of the page that linked here, or an empty string if there is none. Only the domain is
+            kept. Text that is not a web address counts as unknown.
+          example: https://www.linkedin.com
+    Totals:
+      type: object
+      required: [siteId, totalViews, uniqueVisitors, refreshSeconds, windowMinutes]
+      properties:
+        siteId: { type: string, example: portfolio }
+        totalViews: { type: integer, minimum: 0, example: 1240 }
+        uniqueVisitors: { type: integer, minimum: 0, example: 310 }
+        refreshSeconds:
+          type: integer
+          description: How often an open page should fetch the totals again. 0 means never.
+          example: 30
+        windowMinutes:
+          type: integer
+          description: How long before the same visitor counts as unique again.
+          example: 60
+    Stats:
+      type: object
+      required: [siteId, from, to, daily, countries, devices, referrers]
+      description: Each list adds up to the views of the days.
+      properties:
+        siteId: { type: string, example: portfolio }
+        from: { type: string, format: date, example: "2026-12-21" }
+        to: { type: string, format: date, example: "2026-12-22" }
+        daily:
+          type: array
+          description: Every day of the range, in order. Days without visits have zeros.
+          items: { $ref: "#/components/schemas/Day" }
+        countries:
+          type: array
+          description: Two-letter codes, or unknown.
+          items: { $ref: "#/components/schemas/NamedViews" }
+        devices:
+          type: array
+          description: desktop, mobile, tablet or unknown.
+          items: { $ref: "#/components/schemas/NamedViews" }
+        referrers:
+          type: array
+          maxItems: 20
+          description: Domains, direct or unknown. At most 19 have a name, and the rest are other.
+          items: { $ref: "#/components/schemas/NamedViews" }
+    Day:
+      type: object
+      required: [date, totalViews, uniqueVisitors]
+      properties:
+        date: { type: string, format: date, example: "2026-12-21" }
+        totalViews: { type: integer, minimum: 0, example: 42 }
+        uniqueVisitors: { type: integer, minimum: 0, example: 15 }
+    NamedViews:
+      type: object
+      required: [name, totalViews]
+      properties:
+        name:
+          type: string
+          description: Names with fewer than 5 views in the range are put together as other.
+          example: linkedin.com
+        totalViews: { type: integer, minimum: 1, example: 30 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum:
+            - bad_request # 400: unknown URL parameter, bad dates, encoded path or a body in another form
+            - unauthorized # 401: private analytics without the site's read key
+            - origin_not_allowed # 403: not the site's registered origin
+            - unknown_site # 404: no verified site has this ID
+            - body_too_large # 413: body over 2 KB
+            - rate_limited # 429: over 30 visits, 60 reads or 5 analytics requests in a minute from one network address
+            - internal # 500: the service failed; the visit may not have been counted
+            - paused # 503: the operator has paused the whole service, on every path

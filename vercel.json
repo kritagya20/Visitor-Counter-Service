@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "go",
-  "regions": ["sin1"]
+  "regions": ["sin1"],
+  "git": { "deploymentEnabled": false }
 }

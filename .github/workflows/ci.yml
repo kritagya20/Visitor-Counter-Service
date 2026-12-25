@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call: # by the release, for every push to main
 
 # Read-only access is enough for every job.
 permissions:
@@ -11,7 +10,8 @@ permissions:
 
 jobs:
   go:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     services:
       db:
         image: postgres:17-alpine
@@ -26,8 +26,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Formatting
@@ -35,27 +35,43 @@ jobs:
       - name: Tidy modules
         run: go mod tidy -diff
       - name: Vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags standin ./...
+      - name: Migrations
+        # Down and up again proves that every migration can be undone.
+        run: |
+          goose() { go run github.com/pressly/goose/v3/cmd/goose@v3.30.2 -dir migrations postgres "$TEST_DATABASE_URL" "$@"; }
+          goose up && goose reset && goose up
+        env:
+          TEST_DATABASE_URL: postgres://counter:counter@localhost:5432/counter?sslmode=disable
       - name: Test
-        run: go test -race -count=1 ./...
+        run: |
+          go test -race -count=1 ./...
+          go test -tags standin -count=1 ./cmd/admin
         env:
           TEST_DATABASE_URL: postgres://counter:counter@localhost:5432/counter?sslmode=disable
       - name: Vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   hygiene:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The secret scan reads every commit.
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: No .env files tracked
         run: |
           tracked=$(git ls-files | grep -E '(^|/)\.env(\..+)?$' | grep -v '\.env\.example$' || true)
           if [ -n "$tracked" ]; then echo "Tracked env files:"; echo "$tracked"; exit 1; fi
+      - name: Encryption script
+        run: .github/scripts/encrypt_test.sh
+      - name: Release script
+        run: .github/scripts/release_test.sh
       - name: No leaked secrets
         run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner .

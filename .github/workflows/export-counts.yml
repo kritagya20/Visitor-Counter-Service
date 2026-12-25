@@ -1,0 +1,39 @@
+name: Export counts
+
+on:
+  schedule:
+    - cron: "43 1 * * 1" # Mondays, 07:13 in India
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Export
+        run: go run ./cmd/admin export -out "$RUNNER_TEMP/counts.json"
+        env:
+          # The API's own account can read all that is needed, and cannot change settings or tables.
+          ADMIN_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Encrypt
+        # Anyone signed in to GitHub can download the artifact.
+        run: |
+          .github/scripts/encrypt.sh "$RUNNER_TEMP/counts.json" "$RUNNER_TEMP/counts.cms"
+          rm "$RUNNER_TEMP/counts.json"
+      - name: Save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: counts-export
+          path: ${{ runner.temp }}/counts.cms
+          if-no-files-found: error # the default is a warning, and a green run without a backup
+          retention-days: 90

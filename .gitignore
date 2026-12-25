@@ -10,11 +10,23 @@
 .env.*
 !.env.example
 
+# Exports of the counts, and the key that opens them
+counts*.json
+*.cms
+/backup-key.pem
+
 # Vercel's local link and build output
 /.vercel/
+
+# Files for the local stand-in of the ownership check
+/standin/
 
 # Go build and test output
 /server
 /admin
 *.test
 *.out
+
+# Claude Code setup and local instructions (kept private, not shared)
+/CLAUDE.md
+/.claude/
