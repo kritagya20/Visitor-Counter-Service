@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"time"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/config"
@@ -99,8 +100,8 @@ func setStartingCounts(ctx context.Context, args []string, out io.Writer) error 
 	flags.SetOutput(out)
 	id := flags.String("id", "", "site ID")
 	var counts visits.StartingCounts
-	flags.Int64Var(&counts.Views, "views", 0, "views to start from; required, 0 for none")
-	flags.Int64Var(&counts.Uniques, "uniques", 0, "unique visitors to start from; required, not more than the views")
+	flags.Func("views", "`number` of views to start from; required, 0 for none", decimal(&counts.Views))
+	flags.Func("uniques", "`number` of unique visitors to start from; required, not more than the views", decimal(&counts.Uniques))
 	if err := parseOptions(flags, args, id); err != nil {
 		return err
 	}
@@ -124,6 +125,14 @@ func setStartingCounts(ctx context.Context, args []string, out io.Writer) error 
 	}
 	fmt.Fprintf(out, "Set %s to start from %d views and %d unique visitors.\n", *id, counts.Views, counts.Uniques)
 	return nil
+}
+
+// decimal reads an option as an ordinary number. The flag package itself would read 0100 as 64.
+func decimal(target *int64) func(string) error {
+	return func(value string) (err error) {
+		*target, err = strconv.ParseInt(value, 10, 64)
+		return err
+	}
 }
 
 // parseOptions reads a command's options and checks the site ID, which every command needs.

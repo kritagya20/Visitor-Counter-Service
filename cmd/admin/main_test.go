@@ -32,6 +32,12 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"starting uniques above views":    {append(start[:3:3], "-views", "10", "-uniques", "11"), "starting unique visitors"},
 		"starting views over the limit":   {append(start[:3:3], "-views", "1000000001", "-uniques", "0"), "starting views"},
 		"starting views not whole":        {append(start[:3:3], "-views", "1.5", "-uniques", "0"), "invalid value"},
+		"starting views in hexadecimal":   {append(start[:3:3], "-views", "0x10", "-uniques", "0"), "invalid value"},
+		"starting views with underscores": {append(start[:3:3], "-views", "1_000", "-uniques", "0"), "invalid value"},
+		"starting uniques in hexadecimal": {append(start[:3:3], "-views", "100", "-uniques", "0x10"), "invalid value"},
+		"starting uniques in binary":      {append(start[:3:3], "-views", "100", "-uniques", "0b1"), "invalid value"},
+		// Read as octal, 0100 would be 64 and allow only 64 visitors.
+		"starting views with a zero in front": {append(start[:3:3], "-views", "0100", "-uniques", "101"), "0 to 100,"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
