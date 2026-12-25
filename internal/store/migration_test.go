@@ -20,6 +20,7 @@ import (
 const (
 	countVisits    = "00001_count_visits.sql"
 	startingCounts = "00003_add_starting_counts.sql"
+	limitTraffic   = "00004_limit_traffic.sql"
 )
 
 // alterRole finds the account's settings. They belong to the whole server, so a test must not change them.
@@ -193,5 +194,95 @@ func TestStartingCountsMigrationLetsVisitsContinue(t *testing.T) {
 			}
 			db.mustMigrate(t, startingCounts, tt.direction)
 		})
+	}
+}
+
+// earlierVisit counts a visit the way the code did before traffic limits, and stops before the commit.
+func earlierVisit(ctx context.Context, tx pgx.Tx, siteID, visitor string) error {
+	claim, err := tx.Exec(ctx, `
+		INSERT INTO visitor_windows (site_id, visitor_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => 60))
+		ON CONFLICT (site_id, visitor_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at WHERE visitor_windows.expires_at <= now()`,
+		siteID, []byte(visitor))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM visitor_windows WHERE (site_id, visitor_hash) IN (
+		  SELECT site_id, visitor_hash FROM visitor_windows WHERE expires_at <= now() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO daily_totals (site_id, day, total_views, unique_visitors) VALUES ($1, (now() AT TIME ZONE 'Asia/Kolkata')::date, 1, $2)
+		ON CONFLICT (site_id, day) DO UPDATE
+		  SET total_views = daily_totals.total_views + 1, unique_visitors = daily_totals.unique_visitors + EXCLUDED.unique_visitors`,
+		siteID, claim.RowsAffected()); err != nil {
+		return err
+	}
+	return tx.QueryRow(ctx, `
+		UPDATE sites SET total_views = total_views + 1, unique_visitors = unique_visitors + $2 WHERE site_id = $1 AND state = 'active'
+		RETURNING total_views + starting_views`, siteID, claim.RowsAffected()).Scan(new(int64))
+}
+
+// The earlier code knows nothing of the limits, so it must run on while their table comes and goes.
+func TestLimitsMigrationDoesNotWaitForVisits(t *testing.T) {
+	db := openEmptySchema(t)
+	db.mustMigrate(t, countVisits, "up")
+	db.mustMigrate(t, startingCounts, "up")
+	site := db.addSite(t)
+
+	visit, err := db.api.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = visit.Rollback(context.Background()) }()
+	if err := earlierVisit(t.Context(), visit, site.ID, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	for _, direction := range []string{"up", "down", "up"} {
+		began := time.Now()
+		db.mustMigrate(t, limitTraffic, direction)
+		if took := time.Since(began); took > time.Second {
+			t.Errorf("%s waited %v for a visit", direction, took)
+		}
+	}
+	if err := visit.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	db.wantCounts(t, site, 1, 1)
+	if allowed, err := db.api.UseUnit(t.Context(), visits.VisitsPerMinute, []byte("address")); !allowed || err != nil {
+		t.Errorf("the API's account cannot use the new table: %v, %v", allowed, err)
+	}
+}
+
+// Requests queue behind a change that waits for the table, and give up after 3 seconds.
+func TestUndoingLimitsMigrationGivesUp(t *testing.T) {
+	t.Parallel()
+	db := openEmptySchema(t)
+	db.mustMigrate(t, limitTraffic, "up")
+	busy, err := db.api.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Rollback(context.Background()) }()
+	if _, err := busy.Exec(t.Context(), `INSERT INTO traffic_limits VALUES ('busy', 'views_day', 1, now())`); err != nil {
+		t.Fatal(err)
+	}
+
+	var undo sync.WaitGroup
+	var undoErr error
+	undo.Go(func() { undoErr = db.migrate(t, limitTraffic, "down") })
+	waiting := `SELECT count(*) FROM pg_locks WHERE relation = 'traffic_limits'::regclass AND NOT granted`
+	for end := time.Now().Add(time.Second); db.owner.count(t, waiting) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the migration never waited for the table")
+		}
+	}
+	if allowed, err := db.api.UseUnit(t.Context(), visits.VisitsPerMinute, []byte("address")); !allowed || err != nil {
+		t.Errorf("a request during the migration: %v, %v", allowed, err)
+	}
+	undo.Wait()
+	var pgErr *pgconn.PgError
+	if !errors.As(undoErr, &pgErr) || pgErr.Code != "55P03" { // lock_not_available
+		t.Errorf("migration = %v, want it to give up waiting", undoErr)
 	}
 }

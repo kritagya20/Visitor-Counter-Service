@@ -21,6 +21,13 @@ func NetworkAddress(ip netip.Addr) string {
 	return block.String()
 }
 
+// NetworkHash identifies a network address without revealing it. Limits that cover all sites use an empty site ID.
+func NetworkHash(key []byte, siteID string, ip netip.Addr) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("network\x00" + siteID + "\x00" + NetworkAddress(ip)))
+	return mac.Sum(nil)
+}
+
 // VisitorHash identifies a visitor to one site without revealing their address.
 func VisitorHash(key []byte, siteID string, ip netip.Addr, userAgent string) []byte {
 	mac := hmac.New(sha256.New, key)
