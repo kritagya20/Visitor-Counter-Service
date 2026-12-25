@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -47,7 +46,7 @@ func TestVisitorsLeavingTogether(t *testing.T) {
 			}
 			defer db.Close()
 			logs := &lockedBuffer{}
-			h := New(db, bytes.Repeat([]byte("k"), 32), slog.New(slog.NewJSONHandler(logs, nil)))
+			h := New(db, s.hashKey, slog.New(slog.NewJSONHandler(logs, nil)))
 			var arrived, left atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				arrived.Add(1)

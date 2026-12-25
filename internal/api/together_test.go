@@ -5,16 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
-// read asks for a site's totals. Unlike send, it can be used in goroutines.
+// read asks for a site's totals from a new address each time. Unlike send, it can be used in goroutines.
 func (s *service) read(t *testing.T, site testSite) answer {
 	t.Helper()
-	return s.post(t, site, "", "", func(r *http.Request) {
+	return s.readFrom(t, site, newAddress())
+}
+
+func (s *service) readFrom(t *testing.T, site testSite, ip string) answer {
+	t.Helper()
+	return s.post(t, site, ip, "", func(r *http.Request) {
 		r.Method, r.URL.Path = "GET", "/v1/sites/"+site.id+"/summary"
 	})
 }
@@ -125,6 +133,11 @@ func TestStartingCountsChangeWhileVisitsArrive(t *testing.T) {
 func TestSummaryWhileVisitHoldsSite(t *testing.T) {
 	s, sites := startService(t, 1)
 	s.post(t, sites[0], "203.0.113.7", "Firefox", nil).totals(t)
+	// The reader's last minute is over, so a visit's clean-up may delete its row.
+	reader := visits.NetworkHash(s.hashKey, "", netip.MustParseAddr("203.0.113.9"))
+	if _, err := s.owner.Exec(t.Context(), `INSERT INTO traffic_limits VALUES ($1, 'reads_minute', 60, now() - interval '1 day')`, reader); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := s.owner.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -134,13 +147,26 @@ func TestSummaryWhileVisitHoldsSite(t *testing.T) {
 	if _, err := tx.Exec(t.Context(), `UPDATE sites SET total_views = total_views + 1 WHERE site_id = $1`, sites[0].id); err != nil {
 		t.Fatal(err)
 	}
+	// A second visit waits for the site.
+	var visit sync.WaitGroup
+	visit.Go(func() { s.post(t, sites[0], "203.0.113.8", "Firefox", nil).decode(t) })
+	waitFor(t, "a visit waits for the site", func() bool {
+		var waiting int
+		err := tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`).Scan(&waiting)
+		return err == nil && waiting == 1
+	})
 	began := time.Now()
-	if got := s.read(t, sites[0]).totals(t); got.TotalViews != 1 {
+	if got := s.readFrom(t, sites[0], "203.0.113.9").totals(t); got.TotalViews != 1 {
 		t.Errorf("summary = %+v, want only the finished visit", got)
 	}
 	if took := time.Since(began); took > time.Second {
 		t.Errorf("the summary waited %v for a visit", took)
 	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	visit.Wait()
+	s.wantCounts(t, sites[0], 2, 2)
 }
 
 func TestStateChangesWhileSiteIsCached(t *testing.T) {

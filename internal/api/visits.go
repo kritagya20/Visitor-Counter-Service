@@ -83,12 +83,31 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if !h.withinLimit(w, r, visits.VisitsPerMinute, ip) {
+		return
+	}
 	totals, err := h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, "no-store", newTotalsResponse(site.ID, totals))
+}
+
+// withinLimit counts a request against its address's limit. If it returns false, it has sent the answer.
+func (h *handler) withinLimit(w http.ResponseWriter, r *http.Request, limit visits.Limit, ip netip.Addr) bool {
+	allowed, err := h.db.UseUnit(r.Context(), limit, visits.NetworkHash(h.hashKey, "", ip))
+	if err != nil {
+		// Letting the request through would remove the limit exactly when the database is in trouble.
+		fail(w, r, err)
+		return false
+	}
+	if !allowed {
+		requestLogger(r).Warn("rate limit reached", "limit", limit.Name)
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return false
+	}
+	return true
 }
 
 // clientIP reads the visitor's address, and refuses to guess when the host did not send exactly one.

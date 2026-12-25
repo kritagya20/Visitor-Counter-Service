@@ -55,21 +55,23 @@ func TestEveryRequestLogsOneLine(t *testing.T) {
 		dbErr                error
 		wantRoute            string
 		wantStatus           int
+		refuse               bool
 	}{
-		{"healthy", "GET", "/health", nil, "GET /health", 200},
-		{"counted", "POST", "/v1/sites/portfolio/visits", nil, visit, 200},
-		{"refused", "POST", "/v1/sites/portfolio/visits?private=1", nil, visit, 400},
-		{"unknown path", "GET", "/private", nil, "", 404},
-		{"wrong method", "GET", "/v1/sites/private/visits", nil, "", 405},
-		{"untidy path", "GET", "/private/../health", nil, "GET /health", 307},
-		{"database down", "GET", "/health", errors.New("down"), "GET /health", 503},
-		{"visit not saved", "POST", "/v1/sites/portfolio/visits", errors.New("down"), visit, 500},
+		{"healthy", "GET", "/health", nil, "GET /health", 200, false},
+		{"counted", "POST", "/v1/sites/portfolio/visits", nil, visit, 200, false},
+		{"over the limit", "POST", "/v1/sites/portfolio/visits", nil, visit, 429, true},
+		{"refused", "POST", "/v1/sites/portfolio/visits?private=1", nil, visit, 400, false},
+		{"unknown path", "GET", "/private", nil, "", 404, false},
+		{"wrong method", "GET", "/v1/sites/private/visits", nil, "", 405, false},
+		{"untidy path", "GET", "/private/../health", nil, "GET /health", 307, false},
+		{"database down", "GET", "/health", errors.New("down"), "GET /health", 503, false},
+		{"visit not saved", "POST", "/v1/sites/portfolio/visits", errors.New("down"), visit, 500, false},
 	}
 	seen := map[any]bool{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			h := New(&fakeDB{err: tt.dbErr, recordErr: tt.dbErr}, []byte("key"), slog.New(slog.NewJSONHandler(&logs, nil)))
+			h := New(&fakeDB{err: tt.dbErr, recordErr: tt.dbErr, refuse: tt.refuse}, []byte("key"), slog.New(slog.NewJSONHandler(&logs, nil)))
 			r := visitRequest(tt.target, "")
 			r.Method = tt.method
 			r.Header.Set("User-Agent", "PrivateBrowser")
@@ -78,11 +80,14 @@ func TestEveryRequestLogsOneLine(t *testing.T) {
 
 			lines := logLines(t, logs.String())
 			want := 1
-			if tt.dbErr != nil {
-				want = 2 // the error comes first
+			if tt.dbErr != nil || tt.refuse {
+				want = 2 // the reason comes first
 			}
 			if len(lines) != want {
 				t.Fatalf("logged %d lines, want %d: %s", len(lines), want, &logs)
+			}
+			if tt.refuse && (lines[0]["level"] != "WARN" || lines[0]["limit"] != "visits_minute" || len(lines[0]) != 5) {
+				t.Errorf("warning = %v, want only the name of the limit", lines[0])
 			}
 			last := lines[len(lines)-1]
 			if got := slices.Sorted(maps.Keys(last)); !slices.Equal(got, []string{"duration_ms", "level", "msg", "request_id", "route", "status", "time"}) {

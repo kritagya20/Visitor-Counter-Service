@@ -12,7 +12,8 @@ paths:
       summary: Read a site's totals without counting a visit
       description: >
         Any website may call this from a browser. The answer can be 15 seconds old. It takes no URL
-        parameters and no encoded characters in the path. A paused site keeps its last totals.
+        parameters and no encoded characters in the path. A paused site keeps its last totals. One network
+        address can make 60 requests a minute that the cache does not answer.
       parameters:
         - $ref: "#/components/parameters/SiteId"
       responses:
@@ -28,6 +29,7 @@ paths:
               schema: { $ref: "#/components/schemas/Totals" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /v1/sites/{siteId}/visits:
     post:
@@ -36,12 +38,16 @@ paths:
       description: >
         Call this once when a page loads. The browser sends the Origin header itself, and it must match
         the origin registered for the site. A repeated call counts as another view. It takes no URL
-        parameters and no encoded characters in the path.
+        parameters and no encoded characters in the path. One network address can make 30 requests a minute
+        to all sites together. To one site it adds at most 500 views a day, and 20 unique visitors in one
+        counting window.
       parameters:
         - $ref: "#/components/parameters/SiteId"
       responses:
         "200":
-          description: The visit was counted
+          description: >
+            The totals after this visit. The answer looks the same when the visit was not counted, because its
+            network address already added 500 views to this site today.
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -52,6 +58,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
   /health:
     get:
@@ -117,4 +124,5 @@ components:
             - origin_not_allowed # 403: not the site's registered origin
             - unknown_site # 404: no verified site has this ID, or a visit to a paused site
             - body_too_large # 413: body over 2 KB
+            - rate_limited # 429: over 30 visits or 60 reads in a minute from one network address
             - internal # 500: the service failed; the visit may not have been counted

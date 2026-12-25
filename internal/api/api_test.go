@@ -17,6 +17,15 @@ type fakeDB struct {
 	err, loadErr, recordErr, totalsErr error
 	pings, loads, reads                int
 	visitors                           [][]byte
+
+	limitErr error
+	refuse   bool     // no unit is left
+	used     []string // names of the limits that were asked
+}
+
+func (f *fakeDB) UseUnit(_ context.Context, limit visits.Limit, _ []byte) (bool, error) {
+	f.used = append(f.used, limit.Name)
+	return !f.refuse && f.limitErr == nil, f.limitErr
 }
 
 func (f *fakeDB) Ping(context.Context) error {

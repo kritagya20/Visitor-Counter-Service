@@ -21,6 +21,7 @@ type Database interface {
 	Ping(ctx context.Context) error
 	VerifiedSites(ctx context.Context) ([]visits.Site, error)
 	SiteTotals(ctx context.Context, siteID string) (store.Totals, error)
+	UseUnit(ctx context.Context, limit visits.Limit, addressHash []byte) (allowed bool, err error)
 	RecordVisit(ctx context.Context, site visits.Site, visitor visits.Visitor) (store.Totals, error)
 }
 

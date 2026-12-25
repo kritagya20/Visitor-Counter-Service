@@ -66,18 +66,20 @@ func TestVisitAnswersMatchContract(t *testing.T) {
 	for _, tt := range []struct {
 		target, body, origin string
 		recordErr            error
+		refuse               bool
 	}{
-		{path, "", testOrigin, nil},
-		{path + "?a=1", "", testOrigin, nil},
-		{path, "", "https://evil.example", nil},
-		{"/v1/sites/other/visits", "", testOrigin, nil},
-		{path, strings.Repeat("a", 2049), testOrigin, nil},
-		{path, "", testOrigin, errors.New("database down")},
+		{path, "", testOrigin, nil, false},
+		{path + "?a=1", "", testOrigin, nil, false},
+		{path, "", "https://evil.example", nil, false},
+		{"/v1/sites/other/visits", "", testOrigin, nil, false},
+		{path, strings.Repeat("a", 2049), testOrigin, nil, false},
+		{path, "", testOrigin, errors.New("database down"), false},
+		{path, "", testOrigin, nil, true},
 	} {
 		r := visitRequest(tt.target, tt.body)
 		r.Header.Set("Origin", tt.origin)
 		rec := httptest.NewRecorder()
-		New(&fakeDB{recordErr: tt.recordErr}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, r)
+		New(&fakeDB{recordErr: tt.recordErr, refuse: tt.refuse}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, r)
 		statuses[strconv.Itoa(rec.Code)] = true
 
 		if got := rec.Header().Get("Content-Type"); got != "application/json" {

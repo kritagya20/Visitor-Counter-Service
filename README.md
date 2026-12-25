@@ -33,7 +33,8 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Origin check, body size limit and input checks | Built |
 | `add-own-site` admin command and `/health` | Built |
 | Summary endpoint | Built |
-| Rate limits, traffic caps, bot filter and pause switches | Planned |
+| Rate limits and traffic caps for each network address | Built |
+| Bot filter and pause switches | Planned |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
 
@@ -62,7 +63,7 @@ Version 1 covers:
 
 For example, with a 1-hour window, one person who loads the site at 10:00, 10:20 and 11:05 adds 3 total views and 2 unique visitors.
 
-To limit fake traffic, each network address will be able to add at most 20 new unique visitors per counting window and 500 views a day (*planned*). Anything above that will not be counted.
+To limit fake traffic, each network address can add at most 20 new unique visitors per counting window and 500 views a day to a site. Anything above that is not counted.
 
 ## Getting started
 
@@ -210,11 +211,11 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | `403` | Visit sent from an unregistered origin |
 | `404` | Unknown or unverified site ID, or a visit to a paused site |
 | `413` | Request body over 2 KB |
-| `429` | Rate limit exceeded (*planned*) |
+| `429` | Rate limit exceeded |
 | `500` | The service failed; the visit may not have been counted |
 | `503` | Service paused by the operator (*planned*), or `/health` cannot reach the database |
 
-*Planned:* each network address can make 30 visit requests and 60 read requests a minute, and private analytics are never cached.
+Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. *Planned:* private analytics are never cached.
 
 Public totals are cached for 15 seconds, so they can be slightly behind.
 
@@ -280,7 +281,7 @@ flowchart LR
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the finished API will do the following. The bot filter, pause switches, rate limits, traffic caps and analytics are still *planned*.
+For each visit, the finished API will do the following. The bot filter, pause switches and analytics are still *planned*.
 
 1. Checks the URL, input size, site and origin without using the database.
 2. Hashes the visitor's details and discards the IP address.
@@ -304,7 +305,7 @@ PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLIC
 cmd/server/          Starts the HTTP server
 cmd/admin/           Adds your own sites
 internal/api/        Routes, validation and responses
-internal/visits/     Counting rules, site settings and visitor hashing
+internal/visits/     Counting rules, traffic limits, site settings and hashing
 internal/config/     Environment variables
 internal/store/      SQL queries
 migrations/          Database schema versions
@@ -319,14 +320,14 @@ vercel.json          Region and build settings
 | --- | --- |
 | Totals and daily counts | Permanently |
 | Visitor identifier | As a keyed hash (HMAC-SHA256). It expires with the counting window and is deleted when a later visit is recorded |
-| IP address | Never stored in readable form or logged. Planned traffic limits use a keyed hash that expires within 24 hours and is deleted when a later visit is recorded |
+| IP address | Never stored in readable form or logged. The traffic limits use a keyed hash that expires within 24 hours and is deleted when a later visit is recorded |
 | Read key (*planned*) | Hash only |
 | Referrer (*planned*) | Domain only, never the full URL |
 
 - `DATABASE_URL`, `ADMIN_DATABASE_URL` and `VISITOR_HASH_KEY` are secrets. Keep them out of the repository and logs.
 - *Planned:* private analytics are sent with `Cache-Control: private, no-store` and cannot be requested from another website's frontend.
 - The IP address comes only from a header set by Vercel, and country will too, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
-- The origin check stops other websites from recording visits, but scripts can fake an origin. The planned firewall rule and traffic caps will reduce this abuse; they cannot remove it entirely.
+- The origin check stops other websites from recording visits, but scripts can fake an origin. The traffic caps and a firewall rule reduce this abuse; they cannot remove it entirely.
 
 ## Development
 

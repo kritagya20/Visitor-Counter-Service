@@ -30,9 +30,10 @@ var client = &http.Client{Transport: &http.Transport{MaxConnsPerHost: 100, MaxId
 
 // service is the whole API on a real port and a real database, with only the API account's rights.
 type service struct {
-	url   string
-	owner *pgx.Conn
-	logs  *lockedBuffer
+	url     string
+	hashKey []byte // each test has its own, so tests never share an address's limits
+	owner   *pgx.Conn
+	logs    *lockedBuffer
 }
 
 // lockedBuffer lets requests log at the same time.
@@ -90,7 +91,7 @@ func startService(t *testing.T, siteCount int) (*service, []testSite) {
 			_, _ = owner.Exec(context.Background(), `DELETE FROM sites WHERE site_id = $1`, id) // leftover test rows are harmless
 		})
 	}
-	s := &service{owner: owner, logs: &lockedBuffer{}}
+	s := &service{hashKey: []byte(rand.Text()), owner: owner, logs: &lockedBuffer{}}
 	s.start(t)
 	return s, sites
 }
@@ -103,7 +104,7 @@ func (s *service) start(t *testing.T) (stop func()) {
 		t.Fatalf("open: %v", err)
 	}
 	logger := slog.New(slog.NewJSONHandler(s.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	server := httptest.NewServer(New(db, bytes.Repeat([]byte("k"), 32), logger))
+	server := httptest.NewServer(New(db, s.hashKey, logger))
 	stop = sync.OnceFunc(func() {
 		server.Close()
 		db.Close()
@@ -161,13 +162,21 @@ func (s *service) post(t *testing.T, site testSite, ip, userAgent string, change
 	return answer{response.StatusCode, response.Header, string(body)}
 }
 
-// send asks for a path without any special headers, as a stranger would.
+// newAddress returns an address in an IPv6 block that nobody else uses.
+func newAddress() string {
+	block := make([]byte, 4)
+	_, _ = rand.Read(block) // it never fails
+	return fmt.Sprintf("2001:db8:%x:%x::1", block[:2], block[2:])
+}
+
+// send asks for a path as a stranger would, from a new address each time.
 func (s *service) send(t *testing.T, method, path string) answer {
 	t.Helper()
 	r, err := http.NewRequestWithContext(t.Context(), method, s.url+path, nil)
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
+	r.Header.Set(ipHeader, newAddress())
 	response, err := client.Do(r)
 	if err != nil {
 		t.Fatalf("send request: %v", err)
@@ -373,7 +382,7 @@ func TestAddressesAreNeverStored(t *testing.T) {
 	s.post(t, sites[0], "2001:db8:1:2::1", "SecretBrowser", nil).totals(t)
 	s.post(t, sites[0], "not-an-address-203.0.113.7", "SecretBrowser", nil)
 
-	// Every column of every table that the site has rows in, as text.
+	// Every column of every table that the site has rows in, as text. The limits do not name their site.
 	rows, err := s.owner.Query(t.Context(), `
 		SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'site_id'`)
 	if err != nil {
@@ -386,7 +395,11 @@ func TestAddressesAreNeverStored(t *testing.T) {
 	if len(tables) < 3 {
 		t.Fatalf("found only the tables %v", tables)
 	}
-	stored := s.logs.String()
+	var limits string
+	if err := s.owner.QueryRow(t.Context(), `SELECT coalesce(string_agg(l::text, E'\n'), '') FROM traffic_limits l`).Scan(&limits); err != nil || limits == "" {
+		t.Fatalf("no limits were stored, so nothing was checked: %v", err)
+	}
+	stored := s.logs.String() + "\n" + limits
 	for _, table := range tables {
 		var text string
 		err := s.owner.QueryRow(t.Context(),

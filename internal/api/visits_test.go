@@ -36,6 +36,8 @@ func TestRecordVisit(t *testing.T) {
 		change       func(*http.Request)
 		loadErr      error
 		recordErr    error
+		limitErr     error
+		refuse       bool
 		wantStatus   int
 		wantBody     string
 		wantVisits   int
@@ -61,13 +63,15 @@ func TestRecordVisit(t *testing.T) {
 			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
 		{name: "bad IP header", target: path, change: func(r *http.Request) { r.Header.Set(ipHeader, "203.0.113.7, 203.0.113.8") },
 			wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
+		{name: "over the limit", target: path, refuse: true, wantStatus: 429, wantBody: `{"error":"rate_limited"}`, wantLoads: 1},
+		{name: "limit cannot be checked", target: path, limitErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
 		{name: "sites cannot be loaded", target: path, loadErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantLoads: 1},
 		{name: "visit cannot be saved", target: path, recordErr: dbErr, wantStatus: 500, wantBody: `{"error":"internal"}`, wantVisits: 1, wantLoads: 1},
 		{name: "site removed meanwhile", target: path, recordErr: visits.ErrUnknownSite, wantStatus: 404, wantBody: `{"error":"unknown_site"}`, wantVisits: 1, wantLoads: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db := &fakeDB{loadErr: tt.loadErr, recordErr: tt.recordErr}
+			db := &fakeDB{loadErr: tt.loadErr, recordErr: tt.recordErr, limitErr: tt.limitErr, refuse: tt.refuse}
 			r := visitRequest(tt.target, tt.body)
 			if tt.change != nil {
 				tt.change(r)
@@ -85,6 +89,10 @@ func TestRecordVisit(t *testing.T) {
 			if len(db.visitors) != tt.wantVisits || db.loads != tt.wantLoads {
 				t.Errorf("visits = %d, loads = %d, want %d and %d", len(db.visitors), db.loads, tt.wantVisits, tt.wantLoads)
 			}
+			// Only a visit that passed every other check uses a unit.
+			if reached := tt.wantVisits > 0 || tt.refuse || tt.limitErr != nil; reached != (len(db.used) == 1) {
+				t.Errorf("limits used = %v", db.used)
+			}
 			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 				t.Errorf("Cache-Control = %q, want no-store", got)
 			}
@@ -94,7 +102,7 @@ func TestRecordVisit(t *testing.T) {
 			if got := rec.Header().Get("Vary"); got != "Origin" {
 				t.Errorf("Vary = %q, want Origin", got)
 			}
-			if tt.wantStatus == 200 && rec.Header().Get("Access-Control-Allow-Origin") != testOrigin {
+			if (tt.wantStatus == 200 || tt.wantStatus == 429) && rec.Header().Get("Access-Control-Allow-Origin") != testOrigin {
 				t.Error("the site's own page cannot read the response")
 			}
 			if strings.Contains(logs.String(), "203.0.113") {

@@ -37,24 +37,33 @@ func TestSummary(t *testing.T) {
 		wantBody           string
 		wantLoads          int
 		wantReads          int
+		change             func(*fakeDB, http.Header)
 	}{
-		{"totals", path, nil, nil, 200, totals, 1, 1},
-		{"paused site", "/v1/sites/resting/summary", nil, nil, 200, strings.Replace(totals, "portfolio", "resting", 1), 1, 1},
-		{"unknown parameter", path + "?a=1", nil, nil, 400, badInput, 0, 0},
-		{"encoded site", "/v1/sites/portfoli%6F/summary", nil, nil, 400, badInput, 0, 0},
-		{"encoded site, small letter", "/v1/sites/portfoli%6f/summary", nil, nil, 400, badInput, 0, 0},
-		{"encoded route", "/v1/sites/portfolio/%73ummary", nil, nil, 400, badInput, 0, 0},
-		{"encoded slash", "/v1/sites/portfolio%2F/summary", nil, nil, 400, badInput, 0, 0},
-		{"malformed site", "/v1/sites/Bad_ID/summary", nil, nil, 404, unknown, 0, 0},
-		{"unknown site", "/v1/sites/other/summary", nil, nil, 404, unknown, 1, 0},
-		{"site removed meanwhile", path, nil, visits.ErrUnknownSite, 404, unknown, 1, 1},
-		{"sites cannot be loaded", path, dbErr, nil, 500, internal, 1, 0},
-		{"totals cannot be read", path, nil, dbErr, 500, internal, 1, 1},
+		{"totals", path, nil, nil, 200, totals, 1, 1, nil},
+		{"paused site", "/v1/sites/resting/summary", nil, nil, 200, strings.Replace(totals, "portfolio", "resting", 1), 1, 1, nil},
+		{"unknown parameter", path + "?a=1", nil, nil, 400, badInput, 0, 0, nil},
+		{"encoded site", "/v1/sites/portfoli%6F/summary", nil, nil, 400, badInput, 0, 0, nil},
+		{"encoded site, small letter", "/v1/sites/portfoli%6f/summary", nil, nil, 400, badInput, 0, 0, nil},
+		{"encoded route", "/v1/sites/portfolio/%73ummary", nil, nil, 400, badInput, 0, 0, nil},
+		{"encoded slash", "/v1/sites/portfolio%2F/summary", nil, nil, 400, badInput, 0, 0, nil},
+		{"malformed site", "/v1/sites/Bad_ID/summary", nil, nil, 404, unknown, 0, 0, nil},
+		{"unknown site", "/v1/sites/other/summary", nil, nil, 404, unknown, 1, 0, nil},
+		{"site removed meanwhile", path, nil, visits.ErrUnknownSite, 404, unknown, 1, 1, nil},
+		{"sites cannot be loaded", path, dbErr, nil, 500, internal, 1, 0, nil},
+		{"totals cannot be read", path, nil, dbErr, 500, internal, 1, 1, nil},
+		{"over the limit", path, nil, nil, 429, `{"error":"rate_limited"}`, 1, 0, func(db *fakeDB, _ http.Header) { db.refuse = true }},
+		{"limit cannot be checked", path, nil, nil, 500, internal, 1, 0, func(db *fakeDB, _ http.Header) { db.limitErr = dbErr }},
+		// Without an address there is nothing to limit.
+		{"no address", path, nil, nil, 500, internal, 1, 0, func(_ *fakeDB, h http.Header) { h.Del(ipHeader) }},
+		{"two addresses", path, nil, nil, 500, internal, 1, 0, func(_ *fakeDB, h http.Header) { h.Add(ipHeader, "203.0.113.8") }},
+		{"bad address", path, nil, nil, 500, internal, 1, 0, func(_ *fakeDB, h http.Header) { h.Set(ipHeader, "203.0.113.7, 203.0.113.8") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := &fakeDB{loadErr: tt.loadErr, totalsErr: tt.totalsErr}
-			// The address header is missing on purpose: reading totals does not need it.
-			r := httptest.NewRequest("GET", tt.target, nil)
+			r := summaryRequest(tt.target)
+			if tt.change != nil {
+				tt.change(db, r.Header)
+			}
 			r.Header.Set("Origin", "https://another.example")
 			var logs bytes.Buffer
 			rec := httptest.NewRecorder()
@@ -72,7 +81,7 @@ func TestSummary(t *testing.T) {
 			if db.loads != tt.wantLoads || db.reads != tt.wantReads || len(db.visitors) != 0 {
 				t.Errorf("loads = %d, reads = %d, visits = %d, want %d, %d and 0", db.loads, db.reads, len(db.visitors), tt.wantLoads, tt.wantReads)
 			}
-			if (tt.wantStatus == 500) != strings.Contains(logs.String(), "ERROR") {
+			if (tt.wantStatus == 500) != strings.Contains(logs.String(), "ERROR") || strings.Contains(logs.String(), "203.0.113") {
 				t.Errorf("status %d logged: %s", tt.wantStatus, &logs)
 			}
 		})
@@ -80,6 +89,13 @@ func TestSummary(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(statuses)); !slices.Equal(got, want.summary) {
 		t.Errorf("returned %v, but openapi.yaml lists %v", got, want.summary)
 	}
+}
+
+// summaryRequest builds a valid read, with the address header that Vercel adds.
+func summaryRequest(target string) *http.Request {
+	r := httptest.NewRequest("GET", target, nil)
+	r.Header.Set(ipHeader, "203.0.113.7")
+	return r
 }
 
 // wantSummaryHeaders checks what lets one cached copy serve every website.
@@ -99,7 +115,7 @@ func wantSummaryHeaders(t *testing.T, rec *httptest.ResponseRecorder, cacheContr
 
 func TestSummaryFieldsMatchContract(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(&fakeDB{}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest("GET", "/v1/sites/portfolio/summary", nil))
+	New(&fakeDB{}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, summaryRequest("/v1/sites/portfolio/summary"))
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -116,7 +132,7 @@ func (panickingTotals) SiteTotals(context.Context, string) (store.Totals, error)
 
 func TestSummaryHeadersAfterPanic(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(panickingTotals{&fakeDB{}}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, httptest.NewRequest("GET", "/v1/sites/portfolio/summary", nil))
+	New(panickingTotals{&fakeDB{}}, []byte("key"), slog.New(slog.DiscardHandler)).ServeHTTP(rec, summaryRequest("/v1/sites/portfolio/summary"))
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rec.Code)
 	}

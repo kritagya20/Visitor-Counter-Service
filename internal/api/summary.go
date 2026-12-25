@@ -27,6 +27,15 @@ func (h *handler) summary(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	// The edge cache answers most reads. This covers those that get past it.
+	ip, err := clientIP(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !h.withinLimit(w, r, visits.ReadsPerMinute, ip) {
+		return
+	}
 	totals, err := h.db.SiteTotals(r.Context(), siteID)
 	if err != nil {
 		fail(w, r, err)
