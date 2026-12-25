@@ -6,7 +6,7 @@ Static sites have nowhere to store a visitor count. This service gives them one:
 
 This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
-> **In development:** counting, reading totals and analytics work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
+> **Version 1 is built, but not live yet.** Everything below is tested on a local computer. What only the live service can show is listed under [Status](#status).
 
 ## Contents
 
@@ -38,7 +38,10 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | `pause-site`, `resume-site`, `remove-site`, `set-site` and `check-traffic` admin commands | Built |
 | `SERVICE_PAUSED` switch for the whole service | Built |
 | Ownership checks, read keys and analytics | Built |
-| Load tests, scheduled jobs and automatic deployment | Planned |
+| `export` and `import` admin commands | Built |
+| Load tests | Built; the results are not published yet |
+| Release, daily traffic check and weekly export through GitHub Actions | Built; their first real run comes with the launch |
+| Public service, with Vercel's edge cache, firewall rule and address header | Not live yet, so not checked there |
 
 ## Features
 
@@ -275,6 +278,17 @@ The check needs `https://` and the usual port, follows no redirects, and connect
 
 To delete a site with all its counts and keys for good, repeat its ID: `go run ./cmd/admin remove-site -id example -confirm example`.
 
+### Backups
+
+`export` saves the settings and counts of all sites in a file, without any key, code or visitor data. `import` restores such a file, but only into a database without sites, and refuses a damaged one:
+
+```bash
+go run ./cmd/admin export -out counts.json
+go run ./cmd/admin import -in counts.json
+```
+
+After a restore, owners need new read keys, and pending sites need new codes.
+
 ### Read keys
 
 A read key works for one site and can only read. It is shown once, and the database keeps only its hash. `cancel-key` stops it immediately. To replace it, run `new-code`, let the owner publish the new code, and run `issue-key -replace`: ownership is checked again, and the old key stops at the same moment.
@@ -335,16 +349,18 @@ PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLIC
 
 ```text
 cmd/server/          Starts the HTTP server
-cmd/admin/           Adds, verifies, changes and removes sites, and manages their keys
+cmd/admin/           Manages sites and their keys, and saves and restores the counts
 internal/api/        Routes, validation and responses
 internal/access/     Ownership check, codes and read keys
 internal/visits/     Counting rules, traffic limits, site settings and hashing
 internal/config/     Environment variables
 internal/store/      SQL queries
 migrations/          Database schema versions
+loadtest/            Load tests with k6
+.github/             Checks, release and scheduled jobs
 openapi.yaml         API reference
 docker-compose.yml   Local PostgreSQL
-vercel.json          Region and build settings
+vercel.json          Region, build and deployment settings
 ```
 
 ## Privacy and security
@@ -377,13 +393,22 @@ export TEST_DATABASE_URL="$DATABASE_URL"
 go test -race -count=1 ./...
 ```
 
-*Planned:* [k6](https://k6.io/) load tests, run locally or against a separate test database, never against the live counts. The traffic caps stay on, and the load comes from many made-up addresses.
+The [load tests](loadtest/README.md) use [k6](https://k6.io/) and run only on your own computer, never against the live service. The traffic caps stay on, and the load comes from many made-up addresses.
 
 ## Deployment
 
 The API is designed to run on [Vercel](https://vercel.com/docs/functions/runtimes/go) with a [Neon](https://neon.com/) PostgreSQL database, both in Singapore to keep queries fast.
 
-GitHub Actions checks formatting, `go vet`, migrations and tests on every pull request and on `main`, and scans for leaked secrets and vulnerable packages. *Planned:* a daily job that warns about unusual traffic, and a merge to `main` that applies the migrations, deploys the API and then checks the live summary endpoint.
+GitHub Actions checks formatting, `go vet`, migrations and tests on every pull request, and scans for leaked secrets and vulnerable packages. A merge to `main` starts a release:
+
+1. Run the same checks again.
+2. Apply the migrations.
+3. Build the new version without making it live, and read the totals from it.
+4. Make it live, and read the totals once more.
+
+If a step fails, the later ones do not run. Vercel does not deploy by itself, because the migrations must come first.
+
+Two more jobs run on a schedule. One fails, and so sends an email, when a site had [unusual traffic](#access-and-site-ownership) the day before. The other saves an encrypted export every week and keeps it for 90 days. [Set them up](#automatic-releases) after the first deployment.
 
 To deploy your own copy:
 
@@ -407,10 +432,38 @@ To deploy your own copy:
 
    Save it, then choose **Review Changes** and **Publish**. It stops floods before they reach the API. Vercel counts [separately in each region](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting), so the API's own limits are still needed.
 5. Register your site with `add-own-site`.
+6. Deploy from a new clone, so that no local file with secrets is uploaded: `npx vercel deploy --prod`.
 
 To stop counting for one site, use `pause-site`. To stop the whole service, set `SERVICE_PAUSED` to `true` and redeploy.
 
 The API is a standard Go server, so it can also run on other hosts.
+
+### Automatic releases
+
+1. In `.github/scripts/release.sh`, set the address of your deployment and the ID of the site that the release reads.
+2. Make a key pair for the weekly export, with OpenSSL 3. Add `backup-cert.pem` to the repository. Keep `backup-key.pem` and its passphrase offline: without them, nobody can open an export. The job fails until the certificate is there.
+
+   ```bash
+   openssl req -x509 -newkey rsa:4096 -keyout backup-key.pem -out backup-cert.pem \
+     -days 3650 -subj "/CN=visitor-counter-backup"
+   ```
+
+3. In the GitHub repository, create an environment named `production`. Allow only the branch `main`, and require no reviewer, because the scheduled jobs would wait for one. Add these to the environment, not to the repository:
+
+   | Name | Kind | Value |
+   | --- | --- | --- |
+   | `ADMIN_DATABASE_URL` | Secret | The database owner's account, with Neon's direct address |
+   | `DATABASE_URL` | Secret | The account `counter_api`, for the two scheduled jobs |
+   | `VERCEL_TOKEN` | Secret | A token for this one Vercel project |
+   | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Secret | The IDs of your Vercel account and project |
+   | `CHECK_ORIGIN` | Variable | The registered origin of the site that the release reads |
+
+To open an export, unpack the downloaded zip file and decrypt it. Import it only if this worked, because OpenSSL can leave a damaged file behind:
+
+```bash
+openssl cms -decrypt -binary -inform DER -in counts.cms -inkey backup-key.pem -out counts.json \
+  && go run ./cmd/admin import -in counts.json
+```
 
 ## Limitations
 
