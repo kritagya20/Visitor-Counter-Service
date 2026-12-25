@@ -55,6 +55,10 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if site.Paused {
+		fail(w, r, visits.ErrUnknownSite)
+		return
+	}
 	// This stops other websites. Scripts can fake an origin.
 	if r.Header.Get("Origin") != site.Origin {
 		writeError(w, http.StatusForbidden, "origin_not_allowed")

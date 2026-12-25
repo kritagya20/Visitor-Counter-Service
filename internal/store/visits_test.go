@@ -62,6 +62,14 @@ func (db testDB) visit(t *testing.T, site visits.Site, visitor string) Totals {
 	return totals
 }
 
+// setState changes a site the way the operator would.
+func (db testDB) setState(t *testing.T, site visits.Site, state string) {
+	t.Helper()
+	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE sites SET state = $2 WHERE site_id = $1`, site.ID, state); err != nil {
+		t.Fatalf("set state: %v", err)
+	}
+}
+
 // expireWindows ends every counting window of a site, as if the time had passed.
 func (db testDB) expireWindows(t *testing.T, site visits.Site) {
 	t.Helper()
@@ -218,13 +226,13 @@ func TestInactiveSiteCountsNothing(t *testing.T) {
 	}
 }
 
-func TestActiveSites(t *testing.T) {
+func TestVerifiedSites(t *testing.T) {
 	db := openTestDB(t)
-	active, pending := db.addSite(t), db.addSite(t)
-	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE sites SET state = 'pending' WHERE site_id = $1`, pending.ID); err != nil {
-		t.Fatal(err)
-	}
-	sites, err := db.api.ActiveSites(t.Context())
+	active, paused, pending := db.addSite(t), db.addSite(t), db.addSite(t)
+	db.setState(t, paused, "paused")
+	db.setState(t, pending, "pending")
+	paused.Paused = true
+	sites, err := db.api.VerifiedSites(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +243,42 @@ func TestActiveSites(t *testing.T) {
 	if found[active.ID] != active {
 		t.Errorf("active site = %+v, want %+v", found[active.ID], active)
 	}
+	if found[paused.ID] != paused {
+		t.Errorf("paused site = %+v, want %+v", found[paused.ID], paused)
+	}
 	if _, ok := found[pending.ID]; ok {
-		t.Error("pending site is listed as active")
+		t.Error("pending site is listed as verified")
+	}
+}
+
+func TestSiteTotals(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	db.visit(t, site, "ann")
+	db.visit(t, site, "ann")
+	db.expireWindows(t, site) // a read must not remove this row either
+	want := Totals{TotalViews: 2, UniqueVisitors: 1, RefreshSeconds: 30, WindowMinutes: 60}
+	for _, tt := range []struct {
+		state   string
+		want    Totals
+		wantErr error
+	}{
+		{"active", want, nil},
+		{"paused", want, nil},
+		{"pending", Totals{}, visits.ErrUnknownSite},
+	} {
+		db.setState(t, site, tt.state)
+		got, err := db.api.SiteTotals(t.Context(), site.ID)
+		if got != tt.want || !errors.Is(err, tt.wantErr) {
+			t.Errorf("%s site = %+v, %v, want %+v, %v", tt.state, got, err, tt.want, tt.wantErr)
+		}
+	}
+	if _, err := db.api.SiteTotals(t.Context(), "test-missing"); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
+	}
+	db.wantCounts(t, site, 2, 1)
+	if rows := db.owner.count(t, `SELECT count(*) FROM visitor_windows WHERE site_id = $1`, site.ID); rows != 1 {
+		t.Errorf("%d visitor windows after reading, want 1", rows)
 	}
 }
 

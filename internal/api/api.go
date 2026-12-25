@@ -18,7 +18,7 @@ const dbTimeout = 5 * time.Second
 // Database is what the API needs from the store.
 type Database interface {
 	Ping(ctx context.Context) error
-	ActiveSites(ctx context.Context) ([]visits.Site, error)
+	VerifiedSites(ctx context.Context) ([]visits.Site, error)
 	RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (store.Totals, error)
 }
 
@@ -31,7 +31,7 @@ type handler struct {
 
 // New connects each path to its handler.
 func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
-	h := &handler{db: db, sites: visits.NewSiteCache(db.ActiveSites), hashKey: hashKey}
+	h := &handler{db: db, sites: visits.NewSiteCache(db.VerifiedSites), hashKey: hashKey}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)

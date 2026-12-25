@@ -11,11 +11,12 @@ import (
 	"time"
 )
 
-// Site is a website that accepts visits.
+// Site is a website whose owner is verified.
 type Site struct {
 	ID            string
 	Origin        string
 	WindowMinutes int
+	Paused        bool // keeps its totals but counts no visits
 }
 
 // Settings are the choices an owner makes for a site.
@@ -25,7 +26,7 @@ type Settings struct {
 	AnalyticsPublic bool
 }
 
-// ErrUnknownSite means no active site has the given ID.
+// ErrUnknownSite means no verified site has the given ID.
 var ErrUnknownSite = errors.New("unknown site")
 
 var siteIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -86,7 +87,7 @@ func ParseOrigin(raw string) (string, error) {
 // siteCacheLife is how long a change to a site can take to be noticed.
 const siteCacheLife = time.Minute
 
-// SiteCache remembers the active sites, so unknown IDs are refused without a query.
+// SiteCache remembers the verified sites, so unknown IDs are refused without a query.
 type SiteCache struct {
 	load func(context.Context) ([]Site, error)
 	now  func() time.Time
@@ -101,7 +102,7 @@ func NewSiteCache(load func(context.Context) ([]Site, error)) *SiteCache {
 	return &SiteCache{load: load, now: time.Now, busy: make(chan struct{}, 1)}
 }
 
-// Find returns an active site, or ErrUnknownSite.
+// Find returns a verified site, or ErrUnknownSite.
 func (c *SiteCache) Find(ctx context.Context, id string) (Site, error) {
 	// Taking turns while loading means one query, however many requests are waiting. Waiting for a
 	// mutex would ignore the request's time limit.

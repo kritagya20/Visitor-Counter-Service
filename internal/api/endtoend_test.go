@@ -387,3 +387,19 @@ func TestAddressesAreNeverStored(t *testing.T) {
 		t.Errorf("visitor hash has %d bytes (%v), want 32", size, err)
 	}
 }
+
+func TestVisitToPausedSiteCountsNothing(t *testing.T) {
+	s, sites := startService(t, 1)
+	s.post(t, sites[0], "203.0.113.7", "Firefox", nil).totals(t)
+	if _, err := s.owner.Exec(t.Context(), `UPDATE sites SET state = 'paused' WHERE site_id = $1`, sites[0].id); err != nil {
+		t.Fatal(err)
+	}
+	s.start(t) // a fresh copy reads the new state at once
+	for _, origin := range []string{sites[0].origin, "https://evil.example"} {
+		a := s.post(t, sites[0], "203.0.113.8", "Firefox", func(r *http.Request) { r.Header.Set("Origin", origin) })
+		if a.status != http.StatusNotFound || strings.TrimSpace(a.body) != `{"error":"unknown_site"}` {
+			t.Errorf("visit from %s = %d %s, want 404", origin, a.status, a.body)
+		}
+	}
+	s.wantCounts(t, sites[0], 1, 1)
+}

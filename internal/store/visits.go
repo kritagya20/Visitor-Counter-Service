@@ -55,6 +55,26 @@ SET total_views = total_views + 1, unique_visitors = unique_visitors + $2
 WHERE site_id = $1 AND state = 'active'
 RETURNING total_views, unique_visitors, refresh_seconds, window_minutes`
 
+// readTotals also answers for a paused site, whose totals stay as they are.
+const readTotals = `
+SELECT total_views, unique_visitors, refresh_seconds, window_minutes
+FROM sites
+WHERE site_id = $1 AND state <> 'pending'`
+
+// SiteTotals reads a site's totals without counting anything.
+func (s *Store) SiteTotals(ctx context.Context, siteID string) (Totals, error) {
+	var totals Totals
+	err := s.pool.QueryRow(ctx, readTotals, siteID).
+		Scan(&totals.TotalViews, &totals.UniqueVisitors, &totals.RefreshSeconds, &totals.WindowMinutes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Totals{}, visits.ErrUnknownSite
+	}
+	if err != nil {
+		return Totals{}, fmt.Errorf("read totals: %w", err)
+	}
+	return totals, nil
+}
+
 // RecordVisit adds one view, and one unique visitor if a new counting window started.
 func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (Totals, error) {
 	var totals Totals
@@ -92,15 +112,15 @@ func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitorHash [
 	return totals, nil
 }
 
-// ActiveSites lists the sites that accept visits.
-func (s *Store) ActiveSites(ctx context.Context) ([]visits.Site, error) {
-	rows, err := s.pool.Query(ctx, `SELECT site_id, origin, window_minutes FROM sites WHERE state = 'active'`)
+// VerifiedSites lists the sites whose totals anyone may read. Only those that are not paused accept visits.
+func (s *Store) VerifiedSites(ctx context.Context) ([]visits.Site, error) {
+	rows, err := s.pool.Query(ctx, `SELECT site_id, origin, window_minutes, state = 'paused' FROM sites WHERE state <> 'pending'`)
 	if err != nil {
-		return nil, fmt.Errorf("list active sites: %w", err)
+		return nil, fmt.Errorf("list verified sites: %w", err)
 	}
 	sites, err := pgx.CollectRows(rows, pgx.RowToStructByPos[visits.Site])
 	if err != nil {
-		return nil, fmt.Errorf("read active sites: %w", err)
+		return nil, fmt.Errorf("read verified sites: %w", err)
 	}
 	return sites, nil
 }

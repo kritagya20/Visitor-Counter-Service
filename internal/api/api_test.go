@@ -24,9 +24,12 @@ func (f *fakeDB) Ping(context.Context) error {
 	return f.err
 }
 
-func (f *fakeDB) ActiveSites(context.Context) ([]visits.Site, error) {
+func (f *fakeDB) VerifiedSites(context.Context) ([]visits.Site, error) {
 	f.loads++
-	return []visits.Site{{ID: "portfolio", Origin: testOrigin, WindowMinutes: 60}}, f.loadErr
+	return []visits.Site{
+		{ID: "portfolio", Origin: testOrigin, WindowMinutes: 60},
+		{ID: "resting", Origin: testOrigin, WindowMinutes: 60, Paused: true},
+	}, f.loadErr
 }
 
 func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitorHash []byte) (store.Totals, error) {
