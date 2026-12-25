@@ -283,10 +283,10 @@ flowchart LR
 For each visit, the finished API will do the following. The bot filter, pause switches, rate limits, traffic caps and analytics are still *planned*.
 
 1. Checks the URL, input size, site and origin without using the database.
-2. Returns the current totals without counting if the visitor is a known bot or the site is paused.
-3. Hashes the visitor's details and discards the IP address.
-4. Checks the rate limit and traffic caps.
-5. Updates the counting window, totals and daily analytics in one transaction.
+2. Hashes the visitor's details and discards the IP address.
+3. Checks the rate limit.
+4. Returns the current totals without counting if the visitor is a known bot or the site is paused.
+5. Checks the traffic caps, then updates the counting window, totals and daily analytics in one transaction.
 
 PostgreSQL decides whether a visitor is new with a single `INSERT ... ON CONFLICT` statement. It locks the visitor's row, so simultaneous requests from one person cannot both count as unique.
 
