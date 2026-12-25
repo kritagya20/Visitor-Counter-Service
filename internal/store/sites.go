@@ -80,7 +80,7 @@ func (s *Store) RemoveSite(ctx context.Context, siteID string) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("the site was not removed, and no longer counts: %w", err)
+			return fmt.Errorf("the site no longer counts, but was perhaps not removed: %w", err)
 		}
 		if removed.RowsAffected() == 0 {
 			return visits.ErrUnknownSite
