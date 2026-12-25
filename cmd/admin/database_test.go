@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
 func TestAddOwnSiteSavesSettings(t *testing.T) {
@@ -74,5 +77,64 @@ func TestAddOwnSiteSavesSettings(t *testing.T) {
 				t.Errorf("saved %+v, want %+v", got, *tt.want)
 			}
 		})
+	}
+}
+
+func TestSetStartingCounts(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	t.Setenv("ADMIN_DATABASE_URL", databaseURL)
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	id := "test-" + strings.ToLower(rand.Text())
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), `DELETE FROM sites WHERE site_id = $1`, id) // leftover test rows are harmless
+	})
+	// A pending site can be prepared before it counts anything.
+	if _, err := conn.Exec(t.Context(), `
+		INSERT INTO sites (site_id, origin, state, total_views, unique_visitors)
+		VALUES ($1, 'https://example.com', 'pending', 10, 4)`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		views, uniques string
+		ok             bool
+		want           [4]int64 // starting views and uniques, then counted views and uniques
+	}{
+		{"1000", "200", true, [4]int64{1000, 200, 10, 4}},
+		{"1000", "200", true, [4]int64{1000, 200, 10, 4}},
+		{"1000", "1001", false, [4]int64{1000, 200, 10, 4}},
+		{"-1", "0", false, [4]int64{1000, 200, 10, 4}},
+		{"1000000001", "0", false, [4]int64{1000, 200, 10, 4}},
+		{"1000000000", "1000000000", true, [4]int64{1000000000, 1000000000, 10, 4}},
+		{"0", "0", true, [4]int64{0, 0, 10, 4}},
+	} {
+		var out strings.Builder
+		err := run(t.Context(), []string{"set-starting-counts", "-id", id, "-views", tt.views, "-uniques", tt.uniques}, &out)
+		if (err == nil) != tt.ok {
+			t.Errorf("%s and %s: error = %v, want success = %v", tt.views, tt.uniques, err, tt.ok)
+		}
+		if want := "Set " + id + " to start from " + tt.views + " views and " + tt.uniques + " unique visitors.\n"; tt.ok && out.String() != want {
+			t.Errorf("printed %q, want %q", &out, want)
+		}
+		var got [4]int64
+		if err := conn.QueryRow(t.Context(), `SELECT starting_views, starting_uniques, total_views, unique_visitors FROM sites WHERE site_id = $1`, id).
+			Scan(&got[0], &got[1], &got[2], &got[3]); err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Errorf("after %s and %s the site has %v, want %v", tt.views, tt.uniques, got, tt.want)
+		}
+	}
+
+	err = run(t.Context(), []string{"set-starting-counts", "-id", "test-missing", "-views", "1", "-uniques", "1"}, &strings.Builder{})
+	if !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
 	}
 }

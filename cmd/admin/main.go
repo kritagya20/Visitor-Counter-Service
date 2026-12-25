@@ -19,7 +19,8 @@ import (
 const usage = `Manage the sites that the service counts. Needs ADMIN_DATABASE_URL.
 
 Commands:
-  add-own-site   Add a site that you own, without an ownership check
+  add-own-site          Add a site that you own, without an ownership check
+  set-starting-counts   Set the numbers that are added to a site's counts
 
 Run "admin <command> -h" to see a command's options.
 `
@@ -50,8 +51,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprint(out, usage)
 		return nil
 	}
-	if args[0] == "add-own-site" {
+	switch args[0] {
+	case "add-own-site":
 		return addOwnSite(ctx, args[1:], out)
+	case "set-starting-counts":
+		return setStartingCounts(ctx, args[1:], out)
 	}
 	return fmt.Errorf("unknown command %q; run with -h for help", args[0])
 }
@@ -86,6 +90,39 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
+	return nil
+}
+
+// setStartingCounts checks the options and replaces a site's starting counts.
+func setStartingCounts(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("set-starting-counts", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	var counts visits.StartingCounts
+	flags.Int64Var(&counts.Views, "views", 0, "views to start from; required, 0 for none")
+	flags.Int64Var(&counts.Uniques, "uniques", 0, "unique visitors to start from; required, not more than the views")
+	if err := parseOptions(flags, args, id); err != nil {
+		return err
+	}
+	// A forgotten option must not silently reset its number to 0.
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if !given["views"] || !given["uniques"] {
+		return errors.New("-views and -uniques are both required")
+	}
+	if err := counts.Check(); err != nil {
+		return err
+	}
+
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.SetStartingCounts(ctx, *id, counts); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Set %s to start from %d views and %d unique visitors.\n", *id, counts.Views, counts.Uniques)
 	return nil
 }
 

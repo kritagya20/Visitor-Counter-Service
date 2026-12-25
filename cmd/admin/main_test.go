@@ -11,6 +11,7 @@ import (
 func TestRunRefusesBadInput(t *testing.T) {
 	t.Setenv("ADMIN_DATABASE_URL", "")
 	valid := []string{"add-own-site", "-id", "portfolio", "-origin", "https://example.com"}
+	start := []string{"set-starting-counts", "-id", "my-site"}
 	tests := map[string]struct {
 		args []string
 		want string
@@ -21,6 +22,16 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"short refresh":   {append(valid[:5:5], "-refresh", "14"), "refresh interval"},
 		"long window":     {append(valid[:5:5], "-window", "1441"), "counting window"},
 		"extra argument":  {append(valid[:5:5], "extra"), "unexpected argument"},
+
+		"starting counts without ID":      {[]string{"set-starting-counts", "-views", "10", "-uniques", "5"}, "-id"},
+		"starting counts without numbers": {start, "-views and -uniques"},
+		"starting counts without views":   {append(start[:3:3], "-uniques", "0"), "-views and -uniques"},
+		"starting counts without uniques": {append(start[:3:3], "-views", "10"), "-views and -uniques"},
+		"negative starting views":         {append(start[:3:3], "-views", "-1", "-uniques", "0"), "starting views"},
+		"negative starting uniques":       {append(start[:3:3], "-views", "10", "-uniques", "-1"), "starting unique visitors"},
+		"starting uniques above views":    {append(start[:3:3], "-views", "10", "-uniques", "11"), "starting unique visitors"},
+		"starting views over the limit":   {append(start[:3:3], "-views", "1000000001", "-uniques", "0"), "starting views"},
+		"starting views not whole":        {append(start[:3:3], "-views", "1.5", "-uniques", "0"), "invalid value"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
