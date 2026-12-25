@@ -13,6 +13,8 @@ loadtest/run.sh summary 30s 100 200 400                # reads, without the edge
 loadtest/run.sh stats 30s 25 50 100                    # the statistics of a whole year
 ```
 
+One visit in three comes from a new visitor, and the others from someone who returns. A new visitor needs more trips to the database, so another mix gives other numbers.
+
 A rate passes when 95% of the requests finish within 300 ms, none fails, and none is left out. After every rate, the stored totals must have risen by exactly the number of visits that were answered.
 
 All limits stay on. Every request carries a made-up address, so no address reaches a limit. This works only locally, because the live host sets the address itself.
