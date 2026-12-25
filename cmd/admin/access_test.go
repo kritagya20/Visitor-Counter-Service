@@ -350,3 +350,13 @@ func TestIssueKeyForOwnSite(t *testing.T) {
 		t.Errorf("missing site: %v, want %v", err, visits.ErrUnknownSite)
 	}
 }
+
+func TestRemoveSite(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id, _ := addPendingSite(t, conn)
+	runCommand(t, "remove-site", "-id", id, "-confirm", id)
+	var out strings.Builder
+	if err := run(t.Context(), []string{"remove-site", "-id", id, "-confirm", id}, &out); !errors.Is(err, visits.ErrUnknownSite) || out.Len() > 0 {
+		t.Errorf("again: printed %q, %v, want %v", &out, err, visits.ErrUnknownSite)
+	}
+}

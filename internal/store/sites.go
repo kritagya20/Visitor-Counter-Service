@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
@@ -61,4 +62,29 @@ func (s *Store) changeState(ctx context.Context, siteID, from, to string) error 
 		return fmt.Errorf("read state: %w", err)
 	}
 	return fmt.Errorf("the site is %s, not %s", state, from)
+}
+
+// removeAttempts is enough, because a paused site gets no new visits that could be in the way.
+const removeAttempts = 3
+
+// RemoveSite deletes a site, and with it all its counts and keys. An active site stops counting first and stays
+// paused if the deletion fails.
+func (s *Store) RemoveSite(ctx context.Context, siteID string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE sites SET state = 'paused' WHERE site_id = $1 AND state = 'active'`, siteID); err != nil {
+		return fmt.Errorf("pause site: %w", err)
+	}
+	for attempt := 1; ; attempt++ {
+		removed, err := s.pool.Exec(ctx, `DELETE FROM sites WHERE site_id = $1`, siteID)
+		// A visit locks the day before the site, and a deletion the other way round. PostgreSQL then stops one.
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "40P01" && attempt < removeAttempts {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("the site was not removed, and no longer counts: %w", err)
+		}
+		if removed.RowsAffected() == 0 {
+			return visits.ErrUnknownSite
+		}
+		return nil
+	}
 }

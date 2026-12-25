@@ -26,6 +26,7 @@ Commands:
   new-code              Make a new verification code for a site, instead of the old one
   issue-key             Make the key that reads a site's analytics, and show it once
   cancel-key            Make a site's key useless
+  remove-site           Delete a site with all its counts and keys, for good
   pause-site            Stop counting visits to a site; its totals stay readable
   resume-site           Count visits to a paused site again
   set-site              Change some of a site's settings
@@ -90,6 +91,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return issueKey(ctx, args[1:], out, checker)
+	case "remove-site":
+		return removeSite(ctx, args[1:], out)
 	case "cancel-key":
 		return changeSite(ctx, args, out, (*store.Store).CancelKey, "Cancelled the key of %s. It no longer works.\n")
 	}
@@ -269,4 +272,28 @@ func openDatabase(ctx context.Context) (*store.Store, error) {
 		return nil, err
 	}
 	return store.Open(ctx, databaseURL)
+}
+
+// removeSite deletes a site if its ID was typed twice, because the counts cannot be brought back.
+func removeSite(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("remove-site", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	confirm := flags.String("confirm", "", "the same site ID again; the site's counts cannot be brought back")
+	if err := parseOptions(flags, args, id); err != nil {
+		return err
+	}
+	if *confirm != *id {
+		return errors.New("-confirm must repeat the site ID, because the counts cannot be brought back")
+	}
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.RemoveSite(ctx, *id); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Removed %s with all its counts and keys.\n", *id)
+	return nil
 }

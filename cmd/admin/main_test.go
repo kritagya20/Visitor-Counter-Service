@@ -36,6 +36,11 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"new site, short refresh": {[]string{"add-site", "-id", "a", "-origin", "https://example.com", "-refresh", "14"}, "refresh interval"},
 		"code without ID":         {[]string{"new-code"}, "-id"},
 
+		"cancel key without ID": {[]string{"cancel-key"}, "-id"},
+		"remove without ID":     {[]string{"remove-site", "-confirm", "a"}, "-id"},
+		"remove unconfirmed":    {[]string{"remove-site", "-id", "my-site"}, "-confirm"},
+		"remove, other ID":      {[]string{"remove-site", "-id", "my-site", "-confirm", "my-sit"}, "-confirm"},
+
 		"pause without ID":  {[]string{"pause-site"}, "-id"},
 		"resume without ID": {[]string{"resume-site"}, "-id"},
 

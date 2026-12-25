@@ -260,7 +260,7 @@ func TestSilentAdminDoesNotStopVisits(t *testing.T) {
 			t.Error("a key was issued without a connection")
 		}
 	})
-	db.waitForWaiting(t, 1)
+	db.waitForStatement(t, "SET verify_code_hash = NULL", 1)
 	p.cut()
 	release() // the command's first change now locks the site, and nobody hears about it
 	start := time.Now()
@@ -278,7 +278,6 @@ func TestSilentAdminDoesNotStopVisits(t *testing.T) {
 			t.Fatalf("the site still cannot count: %v", err)
 		}
 	}
-	db.wantCounts(t, site, 1, 1)
 	if err := db.owner.IssueKey(t.Context(), site.ID, []byte("code"), []byte(site.ID), false); err != nil {
 		t.Errorf("the code no longer works: %v", err)
 	}

@@ -15,10 +15,18 @@ import (
 // database with an advisory lock, and must not be counted.
 func (db testDB) waitForWaiting(t *testing.T, want int) {
 	t.Helper()
+	db.waitForStatement(t, "", want)
+}
+
+// waitForStatement counts only connections whose statement contains this text. Tests that run side by side need
+// it, because other tests hold up connections too.
+func (db testDB) waitForStatement(t *testing.T, text string, want int) {
+	t.Helper()
 	for end := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
 		got := db.owner.count(t, `
 			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event <> 'advisory'`)
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event <> 'advisory'
+			  AND strpos(query, $1) > 0`, text)
 		if got == want {
 			return
 		}
