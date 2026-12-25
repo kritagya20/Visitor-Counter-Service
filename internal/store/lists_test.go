@@ -20,7 +20,7 @@ func from(site visits.Site, id int, country, device, referrer string) visits.Vis
 func (db testDB) record(t *testing.T, site visits.Site, visitor visits.Visitor) {
 	t.Helper()
 	if _, err := db.api.RecordVisit(t.Context(), site, visitor); err != nil {
-		t.Fatal(err)
+		t.Error(err) // goroutines use this too, and may not stop the test
 	}
 }
 
