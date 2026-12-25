@@ -6,6 +6,29 @@ info:
 servers:
   - url: https://visitor-counter-service.vercel.app
 paths:
+  /v1/sites/{siteId}/summary:
+    get:
+      operationId: readSummary
+      summary: Read a site's totals without counting a visit
+      description: >
+        Any website may call this from a browser. The answer can be 15 seconds old. It takes no URL
+        parameters and no encoded characters in the path. A paused site keeps its last totals.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+      responses:
+        "200":
+          description: The site's totals
+          headers:
+            Cache-Control:
+              schema: { type: string, const: "public, max-age=0, s-maxage=15" }
+            Access-Control-Allow-Origin:
+              schema: { type: string, const: "*" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Totals" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /v1/sites/{siteId}/visits:
     post:
       operationId: recordVisit
@@ -89,8 +112,8 @@ components:
         error:
           type: string
           enum:
-            - bad_request # 400: unknown URL parameter or unreadable body
+            - bad_request # 400: unknown URL parameter, encoded path or unreadable body
             - origin_not_allowed # 403: not the site's registered origin
-            - unknown_site # 404: no active site has this ID
+            - unknown_site # 404: no verified site has this ID, or a visit to a paused site
             - body_too_large # 413: body over 2 KB
             - internal # 500: the service failed; the visit may not have been counted

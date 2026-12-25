@@ -6,7 +6,7 @@ Static sites have nowhere to store a visitor count. This service gives them one:
 
 It is being built for the counter at the bottom of [my portfolio](https://kritagya20.github.io/portfolio-website-react), and other projects will be able to read its public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
-> **In development:** recording visits works today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
+> **In development:** recording visits and reading totals work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
 
 ## Contents
 
@@ -32,7 +32,8 @@ It is being built for the counter at the bottom of [my portfolio](https://kritag
 | Record visits; count total views and unique visitors | Built |
 | Origin check, body size limit and input checks | Built |
 | `add-own-site` admin command and `/health` | Built |
-| Summary endpoint and the counter on the portfolio | Planned |
+| Summary endpoint | Built |
+| The counter on the portfolio | Built; goes live with version 1 |
 | Rate limits, traffic caps, bot filter and pause switches | Planned |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
@@ -128,9 +129,7 @@ if (response.ok) {
 
 Run this after the page has rendered, and hide the counter if the request fails, so that an outage never affects the page.
 
-The summary and stats requests below are *planned*.
-
-To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests.
+To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests. Give visitors a button to pause the updates too, as [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) asks.
 
 To read the totals from anywhere else:
 
@@ -138,7 +137,7 @@ To read the totals from anywhere else:
 curl https://your-deployment.vercel.app/v1/sites/portfolio/summary
 ```
 
-To read a private site's analytics, send its read key from a backend:
+*Planned:* to read a private site's analytics, send its read key from a backend:
 
 ```bash
 curl -H "Authorization: Bearer $READ_KEY" \
@@ -154,7 +153,7 @@ Never put a read key in frontend code, where anyone can copy it.
 | Endpoint | Purpose | Access | State |
 | --- | --- | --- | --- |
 | `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin | Built |
-| `GET /v1/sites/{siteId}/summary` | Return the totals | Public | Planned |
+| `GET /v1/sites/{siteId}/summary` | Return the totals | Public | Built |
 | `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Planned |
 
 ### Visits and summary
@@ -207,16 +206,18 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 
 | Status | Cause |
 | --- | --- |
-| `400` | Invalid date, date range or body, or an unknown URL parameter |
+| `400` | Invalid date, date range or body, an unknown URL parameter, or an encoded character in the path of `/summary` or `/health` |
 | `401` | Private analytics requested without a valid key for that site (*planned*) |
 | `403` | Visit sent from an unregistered origin |
-| `404` | Unknown or unverified site ID |
+| `404` | Unknown or unverified site ID, or a visit to a paused site |
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded (*planned*) |
 | `500` | The service failed; the visit may not have been counted |
 | `503` | Service paused by the operator (*planned*), or `/health` cannot reach the database |
 
-*Planned:* each network address can make 30 visit requests and 60 read requests a minute. Public totals and analytics are cached for 15 seconds, so they can be slightly behind. Private analytics are never cached.
+*Planned:* each network address can make 30 visit requests and 60 read requests a minute, and private analytics are never cached.
+
+Public totals are cached for 15 seconds, so they can be slightly behind.
 
 ## Access and site ownership
 
@@ -313,7 +314,7 @@ docker-compose.yml   Local PostgreSQL
 vercel.json          Region and build settings
 ```
 
-The React counter component will live in the portfolio's own repository.
+The React counter component lives in the portfolio's own repository.
 
 ## Privacy and security
 

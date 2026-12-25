@@ -161,6 +161,33 @@ func (s *service) post(t *testing.T, site testSite, ip, userAgent string, change
 	return answer{response.StatusCode, response.Header, string(body)}
 }
 
+// send asks for a path without any special headers, as a stranger would.
+func (s *service) send(t *testing.T, method, path string) answer {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), method, s.url+path, nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	response, err := client.Do(r)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	return answer{response.StatusCode, response.Header, string(body)}
+}
+
+// setState changes a site the way the operator would.
+func (s *service) setState(t *testing.T, site testSite, state string) {
+	t.Helper()
+	if _, err := s.owner.Exec(t.Context(), `UPDATE sites SET state = $2 WHERE site_id = $1`, site.id, state); err != nil {
+		t.Fatalf("set state: %v", err)
+	}
+}
+
 // wantCounts checks the site's row, and that the days add up to it.
 func (s *service) wantCounts(t *testing.T, site testSite, views, uniques int64) {
 	t.Helper()
@@ -391,9 +418,7 @@ func TestAddressesAreNeverStored(t *testing.T) {
 func TestVisitToPausedSiteCountsNothing(t *testing.T) {
 	s, sites := startService(t, 1)
 	s.post(t, sites[0], "203.0.113.7", "Firefox", nil).totals(t)
-	if _, err := s.owner.Exec(t.Context(), `UPDATE sites SET state = 'paused' WHERE site_id = $1`, sites[0].id); err != nil {
-		t.Fatal(err)
-	}
+	s.setState(t, sites[0], "paused")
 	s.start(t) // a fresh copy reads the new state at once
 	for _, origin := range []string{sites[0].origin, "https://evil.example"} {
 		a := s.post(t, sites[0], "203.0.113.8", "Firefox", func(r *http.Request) { r.Header.Set("Origin", origin) })

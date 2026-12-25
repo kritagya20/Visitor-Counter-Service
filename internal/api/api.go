@@ -19,6 +19,7 @@ const dbTimeout = 5 * time.Second
 type Database interface {
 	Ping(ctx context.Context) error
 	VerifiedSites(ctx context.Context) ([]visits.Site, error)
+	SiteTotals(ctx context.Context, siteID string) (store.Totals, error)
 	RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (store.Totals, error)
 }
 
@@ -34,6 +35,7 @@ func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
 	h := &handler{db: db, sites: visits.NewSiteCache(db.VerifiedSites), hashKey: hashKey}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
+	mux.HandleFunc("GET /v1/sites/{siteId}/summary", h.summary)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
 	return withTimeout(withoutCaching(withLogging(logger, mux)))
 }

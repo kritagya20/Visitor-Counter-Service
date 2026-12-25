@@ -17,9 +17,9 @@ import (
 
 // contract is the part of openapi.yaml that the tests compare with real answers.
 type contract struct {
-	visits, health []string // status codes
-	errorCodes     []string
-	totalsFields   []string
+	summary, visits, health []string // status codes
+	errorCodes              []string
+	totalsFields            []string
 }
 
 // readContract picks out lines by pattern, because the project has no YAML package.
@@ -47,12 +47,13 @@ func readContract(t *testing.T) contract {
 	}
 	fields := matches(`(\w+)`, between("Totals:\n      type: object\n      required: [", "]"))
 	c := contract{
+		summary:      matches(`(?m)^ +"(\d{3})":`, between("/v1/sites/{siteId}/summary:", "\n  /v1/sites/{siteId}/visits:")),
 		visits:       matches(`(?m)^ +"(\d{3})":`, between("/v1/sites/{siteId}/visits:", "\n  /health:")),
 		health:       matches(`(?m)^ +"(\d{3})":`, between("\n  /health:", "\ncomponents:")),
 		errorCodes:   matches(`(?m)^ +- (\w+) #`, text),
 		totalsFields: fields,
 	}
-	if len(c.visits) == 0 || len(c.health) == 0 || len(c.errorCodes) == 0 || len(c.totalsFields) == 0 {
+	if len(c.summary) == 0 || len(c.visits) == 0 || len(c.health) == 0 || len(c.errorCodes) == 0 || len(c.totalsFields) == 0 {
 		t.Fatalf("openapi.yaml was not understood: %+v", c)
 	}
 	return c

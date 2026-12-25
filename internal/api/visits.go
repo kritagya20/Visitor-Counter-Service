@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
@@ -24,6 +25,17 @@ type totalsResponse struct {
 	UniqueVisitors int64  `json:"uniqueVisitors"`
 	RefreshSeconds int    `json:"refreshSeconds"`
 	WindowMinutes  int    `json:"windowMinutes"`
+}
+
+// newTotalsResponse joins a site's ID and its totals.
+func newTotalsResponse(siteID string, totals store.Totals) totalsResponse {
+	return totalsResponse{
+		SiteID:         siteID,
+		TotalViews:     totals.TotalViews,
+		UniqueVisitors: totals.UniqueVisitors,
+		RefreshSeconds: totals.RefreshSeconds,
+		WindowMinutes:  totals.WindowMinutes,
+	}
 }
 
 // recordVisit counts one page load. The checks that need no database come first.
@@ -76,13 +88,7 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, "no-store", totalsResponse{
-		SiteID:         site.ID,
-		TotalViews:     totals.TotalViews,
-		UniqueVisitors: totals.UniqueVisitors,
-		RefreshSeconds: totals.RefreshSeconds,
-		WindowMinutes:  totals.WindowMinutes,
-	})
+	writeJSON(w, http.StatusOK, "no-store", newTotalsResponse(site.ID, totals))
 }
 
 // clientIP reads the visitor's address, and refuses to guess when the host did not send exactly one.

@@ -14,9 +14,9 @@ import (
 
 // fakeDB returns fixed results and remembers what it was asked.
 type fakeDB struct {
-	err, loadErr, recordErr error
-	pings, loads            int
-	visitors                [][]byte
+	err, loadErr, recordErr, totalsErr error
+	pings, loads, reads                int
+	visitors                           [][]byte
 }
 
 func (f *fakeDB) Ping(context.Context) error {
@@ -30,6 +30,11 @@ func (f *fakeDB) VerifiedSites(context.Context) ([]visits.Site, error) {
 		{ID: "portfolio", Origin: testOrigin, WindowMinutes: 60},
 		{ID: "resting", Origin: testOrigin, WindowMinutes: 60, Paused: true},
 	}, f.loadErr
+}
+
+func (f *fakeDB) SiteTotals(context.Context, string) (store.Totals, error) {
+	f.reads++
+	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.totalsErr
 }
 
 func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitorHash []byte) (store.Totals, error) {
