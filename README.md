@@ -6,7 +6,7 @@ Static sites have nowhere to store a visitor count. This service gives them one:
 
 This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
-> **Version 1 is built, but not live yet.** Everything below is tested on a local computer. What only the live service can show is listed under [Status](#status).
+> **Version 1 is built, but not live yet.** The API and its commands are tested on a local computer. The deployment, the GitHub jobs, Vercel, Neon and a check of a real site have not been tried yet; see [Status](#status).
 
 ## Contents
 
@@ -40,8 +40,9 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Ownership checks, read keys and analytics | Built |
 | `export` and `import` admin commands | Built |
 | Load tests | Built; the results are not published yet |
-| Release, daily traffic check and weekly export through GitHub Actions | Built; their first real run comes with the launch |
-| Public service, with Vercel's edge cache, firewall rule and address header | Not live yet, so not checked there |
+| Release, daily traffic check and weekly export through GitHub Actions | Built; their scripts are tested locally, but the jobs have never run on GitHub |
+| Ownership check of a real site, by file or DNS | Built; tested only with local stand-ins |
+| Public service on Vercel and Neon: edge cache, firewall rule, address and country headers, speed | Not live yet; only the live service can prove these |
 
 ## Features
 
@@ -280,7 +281,7 @@ To delete a site with all its counts and keys for good, repeat its ID: `go run .
 
 ### Backups
 
-`export` saves the settings and counts of all sites in a file, without any key, code or visitor data. `import` restores such a file, but only into a database without sites, and refuses a damaged one:
+`export` saves the settings and counts of all sites in a file, without any key, code or visitor data. `import` restores such a file, but only into a database without sites, and refuses one that is incomplete or whose counts do not add up:
 
 ```bash
 go run ./cmd/admin export -out counts.json
@@ -408,7 +409,7 @@ GitHub Actions checks formatting, `go vet`, migrations and tests on every pull r
 
 If a step fails, the later ones do not run. Vercel does not deploy by itself, because the migrations must come first.
 
-Two more jobs run on a schedule. One fails, and so sends an email, when a site had [unusual traffic](#access-and-site-ownership) the day before. The other saves an encrypted export every week and keeps it for 90 days. [Set them up](#automatic-releases) after the first deployment.
+Two more jobs run on a schedule. One fails when a site had [unusual traffic](#access-and-site-ownership) the day before. GitHub can send an email about a failed run, if your notification settings allow it. The other saves an encrypted export every week and keeps it for 90 days. [Set them up](#automatic-releases) after the first deployment.
 
 To deploy your own copy:
 
@@ -463,6 +464,7 @@ To open an export, unpack the downloaded zip file and decrypt it. Import it only
 ```bash
 openssl cms -decrypt -binary -inform DER -in counts.cms -inkey backup-key.pem -out counts.json \
   && go run ./cmd/admin import -in counts.json
+rm -f counts.json
 ```
 
 ## Limitations
