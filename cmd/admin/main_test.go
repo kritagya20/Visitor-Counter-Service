@@ -32,6 +32,12 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"pause without ID":  {[]string{"pause-site"}, "-id"},
 		"resume without ID": {[]string{"resume-site"}, "-id"},
 
+		"settings without ID":          {[]string{"set-site", "-refresh", "30"}, "-id"},
+		"no setting":                   {[]string{"set-site", "-id", "my-site"}, "at least one"},
+		"setting out of range":         {[]string{"set-site", "-id", "my-site", "-window", "1441"}, "counting window"},
+		"setting in hexadecimal":       {[]string{"set-site", "-id", "my-site", "-window", "0x3C"}, "must be a whole number"},
+		"analytics without equal sign": {[]string{"set-site", "-id", "my-site", "-public-analytics", "false"}, "unexpected argument"},
+
 		"starting counts without ID":      {[]string{"set-starting-counts", "-views", "10", "-uniques", "5"}, "-id"},
 		"starting counts without numbers": {start, "-views and -uniques"},
 		"starting counts without views":   {append(start[:3:3], "-uniques", "0"), "-views and -uniques"},

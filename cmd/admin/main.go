@@ -23,6 +23,7 @@ Commands:
   add-own-site          Add a site that you own, without an ownership check
   pause-site            Stop counting visits to a site; its totals stay readable
   resume-site           Count visits to a paused site again
+  set-site              Change some of a site's settings
   set-starting-counts   Set the numbers that are added to a site's counts
 
 Run "admin <command> -h" to see a command's options.
@@ -61,6 +62,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return changeState(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
 	case "resume-site":
 		return changeState(ctx, args, out, (*store.Store).ResumeSite, "Resumed %s. It starts counting within a minute.\n")
+	case "set-site":
+		return setSite(ctx, args[1:], out)
 	case "set-starting-counts":
 		return setStartingCounts(ctx, args[1:], out)
 	}
@@ -73,10 +76,8 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(out)
 	id := flags.String("id", "", "site ID: lower-case letters, digits and dashes")
 	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
-	settings := visits.Settings{RefreshSeconds: 30, WindowMinutes: 60}
-	flags.Func("refresh", "refresh interval in `seconds`: 0 for off, or 15 to 300 (default 30)", decimal(&settings.RefreshSeconds))
-	flags.Func("window", "counting window in `minutes`: 15 to 1440 (default 60)", decimal(&settings.WindowMinutes))
-	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics")
+	settings := visits.DefaultSettings
+	addSettings(flags, &settings, " (default 30)", " (default 60)")
 	if err := parseOptions(flags, args, id); err != nil {
 		return err
 	}
@@ -97,6 +98,55 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
+	return nil
+}
+
+// addSettings defines the options for a site's settings. The notes tell what happens when one is left out.
+func addSettings(flags *flag.FlagSet, settings *visits.Settings, refreshNote, windowNote string) {
+	flags.Func("refresh", "refresh interval in `seconds`: 0 for off, or 15 to 300"+refreshNote, decimal(&settings.RefreshSeconds))
+	flags.Func("window", "counting window in `minutes`: 15 to 1440"+windowNote, decimal(&settings.WindowMinutes))
+	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics, once the API offers them; =false stops that")
+}
+
+// setSite checks the options and changes only the settings that were given.
+func setSite(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("set-site", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	settings := visits.DefaultSettings
+	addSettings(flags, &settings, "; unchanged if left out", "; unchanged if left out")
+	if err := parseOptions(flags, args, id); err != nil {
+		return err
+	}
+	if err := settings.Check(); err != nil {
+		return err
+	}
+	var change visits.SettingsChange
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "refresh":
+			change.RefreshSeconds = &settings.RefreshSeconds
+		case "window":
+			change.WindowMinutes = &settings.WindowMinutes
+		case "public-analytics":
+			change.AnalyticsPublic = &settings.AnalyticsPublic
+		}
+	})
+	if change == (visits.SettingsChange{}) {
+		return errors.New("give at least one of -refresh, -window and -public-analytics")
+	}
+
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	saved, err := db.ChangeSettings(ctx, *id, change)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%s now has: refresh %d seconds (0 is off), window %d minutes, public analytics %t. The API follows within a minute.\n",
+		*id, saved.RefreshSeconds, saved.WindowMinutes, saved.AnalyticsPublic)
 	return nil
 }
 

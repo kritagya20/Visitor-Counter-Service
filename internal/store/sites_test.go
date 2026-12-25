@@ -138,3 +138,70 @@ func TestStateChangesAreRefused(t *testing.T) {
 		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
 	}
 }
+
+// changeWindow sets a site's counting window and returns the site as the API then loads it.
+func (db testDB) changeWindow(t *testing.T, site visits.Site, minutes int) visits.Site {
+	t.Helper()
+	if _, err := db.owner.ChangeSettings(t.Context(), site.ID, visits.SettingsChange{WindowMinutes: &minutes}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := db.api.VerifiedSites(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, loaded := range sites {
+		if loaded.ID == site.ID {
+			return loaded
+		}
+	}
+	t.Fatal("the site is gone")
+	return visits.Site{}
+}
+
+func TestChangedWindowAppliesToNextCount(t *testing.T) {
+	db := openClockDB(t)
+	site := db.addSite(t)
+	visit := func(minute int, name string, uniques int64) {
+		t.Helper()
+		db.setClock(t, noon.Add(time.Duration(minute)*time.Minute))
+		got, err := db.api.RecordVisit(t.Context(), site, fromOffice(name))
+		if err != nil || got.UniqueVisitors != uniques || got.WindowMinutes != site.WindowMinutes {
+			t.Errorf("minute %d, %s: %+v, %v, want %d unique visitors", minute, name, got, err, uniques)
+		}
+	}
+	visit(0, "ann", 1) // her window and the address's period last until minute 60
+	site = db.changeWindow(t, site, 15)
+	visit(30, "bob", 2)
+	visit(44, "bob", 2)
+	visit(45, "bob", 3)
+	visit(59, "ann", 3)
+	db.wantUsed(t, "uniques_window", "office", 3, noon.Add(60*time.Minute))
+	visit(60, "ann", 4)
+	db.wantUsed(t, "uniques_window", "office", 1, noon.Add(75*time.Minute))
+	site = db.changeWindow(t, site, 120)
+	visit(70, "cat", 5)
+	db.wantUsed(t, "uniques_window", "office", 2, noon.Add(75*time.Minute))
+	visit(75, "ann", 6)
+	visit(189, "cat", 6)
+	visit(190, "cat", 7)
+}
+
+func TestChangeSettingsDuringVisits(t *testing.T) {
+	db := openTestDB(t)
+	site := db.addSite(t)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 20 {
+			refresh := 15 + i
+			if _, err := db.owner.ChangeSettings(t.Context(), site.ID, visits.SettingsChange{RefreshSeconds: &refresh}); err != nil {
+				t.Errorf("change settings: %v", err)
+			}
+		}
+	})
+	db.visitTogether(t, site, 100, func(i int) string { return fmt.Sprint("visitor ", i) })
+	wg.Wait()
+	db.wantCounts(t, site, 100, 100)
+	if got, err := db.api.SiteTotals(t.Context(), site.ID); err != nil || got != (Totals{100, 100, 34, 60}) {
+		t.Errorf("totals = %+v, %v, want the last interval", got, err)
+	}
+}

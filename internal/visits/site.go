@@ -26,6 +26,16 @@ type Settings struct {
 	AnalyticsPublic bool
 }
 
+// DefaultSettings apply to a new site unless the owner chooses others.
+var DefaultSettings = Settings{RefreshSeconds: 30, WindowMinutes: 60}
+
+// SettingsChange holds new values for some of a site's settings. Nil keeps the old value.
+type SettingsChange struct {
+	RefreshSeconds  *int
+	WindowMinutes   *int
+	AnalyticsPublic *bool
+}
+
 // ErrUnknownSite means no verified site has the given ID.
 var ErrUnknownSite = errors.New("unknown site")
 

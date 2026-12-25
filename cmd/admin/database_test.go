@@ -191,3 +191,63 @@ func addTestSite(t *testing.T, conn *pgx.Conn) (id string) {
 	}
 	return id
 }
+
+func TestSetSite(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	for _, tt := range []struct {
+		options         string
+		ok              bool
+		refresh, window int
+		public          bool
+	}{
+		{"-refresh 60", true, 60, 90, true},
+		{"-refresh 0", true, 0, 90, true},
+		{"-refresh 15", true, 15, 90, true},
+		{"-refresh 300", true, 300, 90, true},
+		{"-refresh 030", true, 30, 90, true},
+		{"-refresh 14", false, 45, 90, true},
+		{"-refresh 301", false, 45, 90, true},
+		{"-refresh -1", false, 45, 90, true},
+		{"-window 15", true, 45, 15, true},
+		{"-window 1440", true, 45, 1440, true},
+		{"-window 0100", true, 45, 100, true},
+		{"-window 14", false, 45, 90, true},
+		{"-window 1441", false, 45, 90, true},
+		{"-window 0", false, 45, 90, true},
+		{"-public-analytics=false", true, 45, 90, false},
+		{"-public-analytics", true, 45, 90, true},
+		{"-refresh 0 -window 20 -public-analytics=false", true, 0, 20, false},
+		{"-refresh 60 -window 14", false, 45, 90, true}, // all or nothing
+	} {
+		t.Run(tt.options, func(t *testing.T) {
+			id := addTestSite(t, conn)
+			// Everything that the command must leave alone, as one text.
+			rest := func() (text string) {
+				if err := conn.QueryRow(t.Context(), `
+					SELECT (to_jsonb(s) - 'refresh_seconds' - 'window_minutes' - 'analytics_public')::text FROM sites s WHERE site_id = $1`, id).Scan(&text); err != nil {
+					t.Fatal(err)
+				}
+				return text
+			}
+			before := rest()
+			err := run(t.Context(), append([]string{"set-site", "-id", id}, strings.Fields(tt.options)...), &strings.Builder{})
+			if (err == nil) != tt.ok {
+				t.Errorf("error = %v, want success = %v", err, tt.ok)
+			}
+			var got visits.Settings
+			if err := conn.QueryRow(t.Context(), `SELECT refresh_seconds, window_minutes, analytics_public FROM sites WHERE site_id = $1`, id).
+				Scan(&got.RefreshSeconds, &got.WindowMinutes, &got.AnalyticsPublic); err != nil {
+				t.Fatal(err)
+			}
+			if want := (visits.Settings{RefreshSeconds: tt.refresh, WindowMinutes: tt.window, AnalyticsPublic: tt.public}); got != want {
+				t.Errorf("settings = %+v, want %+v", got, want)
+			}
+			if after := rest(); after != before {
+				t.Errorf("the rest of the site changed from %s to %s", before, after)
+			}
+		})
+	}
+	if err := run(t.Context(), []string{"set-site", "-id", "test-missing", "-refresh", "60"}, &strings.Builder{}); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
+	}
+}

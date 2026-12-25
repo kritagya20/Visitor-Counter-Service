@@ -35,7 +35,7 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Summary endpoint | Built |
 | Rate limits and traffic caps for each network address | Built |
 | Bot filter | Built |
-| `pause-site` and `resume-site` admin commands | Built |
+| `pause-site`, `resume-site` and `set-site` admin commands | Built |
 | `SERVICE_PAUSED` switch for the whole service | Built |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
@@ -264,7 +264,7 @@ A read key works for one site and can only read. It is shown once, and the datab
 
 ### Site settings
 
-Settings are stored with each site and chosen when it is added through `cmd/admin`. A command to change them later is *planned*. The API does not accept them from the browser, because a visitor could otherwise shorten the window and inflate the count.
+Settings are stored with each site and chosen when it is added through `cmd/admin`. To change some of them later, run for example `go run ./cmd/admin set-site -id portfolio -refresh 60 -window 120`. The API does not accept them from the browser, because a visitor could otherwise shorten the window and inflate the count.
 
 | Setting | Allowed values | Default |
 | --- | --- | --- |
@@ -272,7 +272,7 @@ Settings are stored with each site and chosen when it is added through `cmd/admi
 | Counting window | 15 minutes to 24 hours | 1 hour |
 | Analytics visibility | Private or public | Private |
 
-A change will take effect within about a minute, without a redeploy. A new counting window will apply the next time a visitor is counted, and past totals stay as they are.
+A change takes effect within about a minute, without a redeploy. A new counting window applies the next time a visitor is counted, and past totals stay as they are.
 
 ## Architecture
 
