@@ -66,7 +66,7 @@ func TestRemoveSiteDuringVisits(t *testing.T) {
 	}
 }
 
-// The locks are taken in an order that always ends in a deadlock. PostgreSQL stops the one that waited longer.
+// The locks are taken in an order that always ends in a deadlock. PostgreSQL stops the one that notices it first.
 func TestRemoveSiteTriesAgainAfterDeadlock(t *testing.T) {
 	t.Parallel() // it waits for a second
 	db := openTestDB(t)
@@ -77,6 +77,9 @@ func TestRemoveSiteTriesAgainAfterDeadlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = visit.Rollback(context.Background()) }()
+	if _, err := visit.Exec(t.Context(), `SET LOCAL deadlock_timeout = '30s'`); err != nil { // so it is always the removal
+		t.Fatal(err)
+	}
 	if _, err := visit.Exec(t.Context(), `UPDATE daily_totals SET total_views = total_views + 1 WHERE site_id = $1`, site.ID); err != nil {
 		t.Fatal(err)
 	}
