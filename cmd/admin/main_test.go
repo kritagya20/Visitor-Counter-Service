@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/config"
 )
@@ -84,5 +85,19 @@ func TestRunRefusesBadInput(t *testing.T) {
 	// Valid options get as far as the missing setting.
 	if err := run(t.Context(), valid, &strings.Builder{}); !errors.Is(err, config.ErrNoAdminDatabaseURL) {
 		t.Errorf("error = %v, want %v", err, config.ErrNoAdminDatabaseURL)
+	}
+}
+
+// Moving all counts over a slow line takes longer than any other command.
+func TestTimeLimits(t *testing.T) {
+	for command, want := range map[string]time.Duration{
+		"export": 5 * time.Minute, "import": 5 * time.Minute, "set-site": 30 * time.Second, "check-traffic": 30 * time.Second,
+	} {
+		if got := timeLimit([]string{command, "-h"}); got != want {
+			t.Errorf("%s may take %v, want %v", command, got, want)
+		}
+	}
+	if got := timeLimit(nil); got != 30*time.Second {
+		t.Errorf("without a command: %v", got)
 	}
 }

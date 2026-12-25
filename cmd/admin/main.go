@@ -38,14 +38,20 @@ Commands:
 Run "admin <command> -h" to see a command's options.
 `
 
-// commandTimeout stops a command that cannot reach the database.
-const commandTimeout = 30 * time.Second
+// timeLimit stops a command that cannot reach the database. A busy year of one site is about 4 MB, and a restore
+// sends it and reads it back. At 1 Mbit/s that took 51 seconds.
+func timeLimit(args []string) time.Duration {
+	if len(args) > 0 && (args[0] == "export" || args[0] == "import") {
+		return 5 * time.Minute
+	}
+	return 30 * time.Second
+}
 
 // main runs one command and reports any error.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeLimit(os.Args[1:]))
 	defer cancel()
 
 	err := run(ctx, os.Args[1:], os.Stdout)
