@@ -73,3 +73,48 @@ func writeNewFile(path string, value any) error {
 	}
 	return nil
 }
+
+// restore saves an export in an empty database. It checks the whole file before it connects.
+func restore(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("import", flag.ContinueOnError)
+	flags.SetOutput(out)
+	path := flags.String("in", "", "`file` made by export")
+	if err := parseFile(flags, args, path); err != nil {
+		return err
+	}
+	file, err := os.Open(*path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	backup, err := readBackup(file)
+	if err != nil {
+		return fmt.Errorf("the file is damaged or no export: %w", err)
+	}
+
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Import(ctx, backup); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Restored %d sites with %d days. Their owners need new keys, and pending sites need new codes.\n",
+		backup.Rows.Sites, backup.Rows.DailyTotals)
+	return nil
+}
+
+// readBackup reads exactly one complete export.
+func readBackup(file io.Reader) (store.Backup, error) {
+	var backup store.Backup
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&backup); err != nil {
+		return store.Backup{}, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return store.Backup{}, errors.New("something follows the export")
+	}
+	return backup, backup.Check()
+}

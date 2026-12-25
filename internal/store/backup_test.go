@@ -1,12 +1,17 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
 // openEmptyDatabase gives a test all tables, without a site.
@@ -153,5 +158,125 @@ func TestAPIAccountMayExport(t *testing.T) {
 	db.visit(t, site, "ann")
 	if !slices.ContainsFunc(db.export(t).Sites, func(s BackupSite) bool { return s.SiteID == site.ID && s.TotalViews == 1 }) {
 		t.Error("the export does not hold the site")
+	}
+}
+
+func TestImportRestoresEverything(t *testing.T) {
+	old, restored := openEmptyDatabase(t), openEmptyDatabase(t)
+	old.fill(t)
+	want := old.export(t)
+	if err := restored.owner.Import(t.Context(), want); err != nil {
+		t.Fatal(err)
+	}
+	got := restored.export(t)
+	got.ExportedAt = want.ExportedAt
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("restored\n%+v, want\n%+v", got, want)
+	}
+	for _, id := range []string{"a-b", "zz"} { // a pending site has no public totals
+		before, err := old.api.SiteTotals(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after, err := restored.api.SiteTotals(t.Context(), id); err != nil || after != before {
+			t.Errorf("%s has the totals %+v, error %v, want %+v", id, after, err, before)
+		}
+	}
+	// Counting goes on where it stopped.
+	site := visits.Site{ID: "a-b", WindowMinutes: 15}
+	if got := restored.visit(t, site, "ann"); got.TotalViews != 9007199254740993+7300+1 || got.UniqueVisitors != 11+260+1 {
+		t.Errorf("the next visit gets %+v", got)
+	}
+}
+
+func TestImportNeedsEmptyDatabase(t *testing.T) {
+	db := openEmptyDatabase(t)
+	db.fill(t)
+	backup := db.export(t)
+	if _, err := db.owner.pool.Exec(t.Context(), `DELETE FROM sites WHERE site_id <> 'ab'`); err != nil {
+		t.Fatal(err)
+	}
+	backup.Sites = slices.DeleteFunc(backup.Sites, func(s BackupSite) bool { return s.SiteID == "ab" }) // so that no key repeats
+	backup.BackupSums = backup.addUp()
+	if err := db.owner.Import(t.Context(), backup); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("error %v, want %v", err, ErrNotEmpty)
+	}
+	if got := db.owner.count(t, `SELECT count(*) FROM sites`); got != 1 {
+		t.Errorf("%d sites, want only the one from before", got)
+	}
+}
+
+func TestFailedImportSavesNothing(t *testing.T) {
+	old, db := openEmptyDatabase(t), openEmptyDatabase(t)
+	old.fill(t)
+	for name, damage := range map[string]func(*Backup){
+		"other version":      func(b *Backup) { b.Version = 2 },
+		"sums disagree":      func(b *Backup) { b.Views.DailyTotals++ },
+		"bad last row":       func(b *Backup) { b.DailyBreakdown[len(b.DailyBreakdown)-1].Dimension = "planet" },
+		"day without a site": func(b *Backup) { b.DailyTotals[len(b.DailyTotals)-1].SiteID = "nobody" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			backup := old.export(t)
+			damage(&backup)
+			if err := db.owner.Import(t.Context(), backup); err == nil {
+				t.Error("the import worked")
+			}
+			for _, table := range []string{"sites", "daily_totals", "daily_breakdown"} {
+				if got := db.owner.count(t, `SELECT count(*) FROM `+table); got != 0 {
+					t.Errorf("%d rows left in %s", got, table)
+				}
+			}
+		})
+	}
+	// Something in the database that changes the numbers must not go unseen.
+	for _, sql := range []string{
+		`CREATE FUNCTION add_one() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.total_views := NEW.total_views + 1; RETURN NEW; END'`,
+		`CREATE TRIGGER add_one BEFORE INSERT ON daily_totals FOR EACH ROW EXECUTE FUNCTION add_one()`,
+	} {
+		if _, err := db.owner.pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.owner.Import(t.Context(), old.export(t)); err == nil || db.owner.count(t, `SELECT count(*) FROM sites`) != 0 {
+		t.Errorf("error %v, want that the saved numbers differ and nothing is kept", err)
+	}
+}
+
+func TestTwoImportsAtOnce(t *testing.T) {
+	old, db := openEmptyDatabase(t), openEmptyDatabase(t)
+	old.fill(t)
+	backup := old.export(t)
+	// Hold both imports back until they wait for the same lock.
+	commit := db.holdSites(t)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- db.owner.Import(t.Context(), backup) }()
+	}
+	db.waitForWaiting(t, 2)
+	commit()
+	one, two := <-results, <-results
+	if one != nil {
+		one, two = two, one
+	}
+	if one != nil || !errors.Is(two, ErrNotEmpty) {
+		t.Errorf("errors %v and %v, want one success and %v", one, two, ErrNotEmpty)
+	}
+}
+
+// holdSites locks the table until commit is called.
+func (db testDB) holdSites(t *testing.T) (commit func()) {
+	t.Helper()
+	tx, err := db.owner.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE sites`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

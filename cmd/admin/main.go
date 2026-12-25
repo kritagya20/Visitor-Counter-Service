@@ -24,6 +24,7 @@ Commands:
   add-site              Add someone else's site; it counts nothing until its owner is verified
   check-traffic         Fail if a site had unusual traffic yesterday
   export                Save all counts and settings in a file
+  import                Restore an export into a database without sites
   new-code              Make a new verification code for a site, instead of the old one
   issue-key             Make the key that reads a site's analytics, and show it once
   cancel-key            Make a site's key useless
@@ -72,6 +73,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return checkTraffic(ctx, args[1:], out)
 	case "export":
 		return export(ctx, args[1:], out)
+	case "import":
+		return restore(ctx, args[1:], out)
 	case "new-code":
 		return newCode(ctx, args[1:], out)
 	case "pause-site":

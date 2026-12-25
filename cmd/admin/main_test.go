@@ -30,6 +30,7 @@ func TestRunRefusesBadInput(t *testing.T) {
 		"starting views as text": {append(start[:3:3], "-views", "many", "-uniques", "0"), "must be a whole number"},
 
 		"export without file":            {[]string{"export"}, "name the file"},
+		"import without file":            {[]string{"import"}, "name the file"},
 		"argument for the export":        {[]string{"export", "-out", "a", "b"}, "unexpected argument"},
 		"argument for the traffic check": {[]string{"check-traffic", "extra"}, "unexpected argument"},
 

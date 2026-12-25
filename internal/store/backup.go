@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -138,4 +139,88 @@ func (b Backup) addUp() BackupSums {
 		sums.Views.DailyBreakdown += view.TotalViews
 	}
 	return sums
+}
+
+// ErrNotEmpty means that the database has sites, which a restore would mix with older numbers.
+var ErrNotEmpty = errors.New("the database already has sites; restore into an empty one")
+
+// Check finds an export that is not complete. It does not judge the numbers: an odd export is better than none.
+func (b Backup) Check() error {
+	if b.Version != backupVersion {
+		return fmt.Errorf("the export has version %d, but only version %d can be read", b.Version, backupVersion)
+	}
+	if b.Sites == nil || b.DailyTotals == nil || b.DailyBreakdown == nil {
+		return errors.New("a list is missing in the export")
+	}
+	if b.BackupSums != b.addUp() {
+		return errors.New("the lists do not add up to the numbers that the export announces")
+	}
+	return nil
+}
+
+// Import saves an export in a database without sites. After an error nothing is saved.
+func (s *Store) Import(ctx context.Context, b Backup) error {
+	if err := b.Check(); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Nobody can add a site until the end, not even a second import.
+		if _, err := tx.Exec(ctx, `LOCK TABLE sites IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return fmt.Errorf("lock sites: %w", err)
+		}
+		var hasSites bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sites)`).Scan(&hasSites); err != nil {
+			return fmt.Errorf("look for sites: %w", err)
+		}
+		if hasSites {
+			return ErrNotEmpty
+		}
+
+		err := writeList(ctx, tx, "sites", []string{
+			"site_id", "origin", "state", "own_site", "refresh_seconds", "window_minutes", "analytics_public", "created_at",
+			"total_views", "unique_visitors", "starting_views", "starting_uniques",
+		}, b.Sites, func(s BackupSite) []any {
+			return []any{
+				s.SiteID, s.Origin, s.State, s.OwnSite, s.RefreshSeconds, s.WindowMinutes, s.AnalyticsPublic, s.CreatedAt,
+				s.TotalViews, s.UniqueVisitors, s.StartingViews, s.StartingUniques,
+			}
+		})
+		if err != nil {
+			return err
+		}
+		err = writeList(ctx, tx, "daily_totals", []string{"site_id", "day", "total_views", "unique_visitors"},
+			b.DailyTotals, func(d BackupDay) []any {
+				return []any{d.SiteID, d.Day, d.TotalViews, d.UniqueVisitors}
+			})
+		if err != nil {
+			return err
+		}
+		err = writeList(ctx, tx, "daily_breakdown", []string{"site_id", "day", "dimension", "name", "total_views"},
+			b.DailyBreakdown, func(v BackupView) []any {
+				return []any{v.SiteID, v.Day, v.Dimension, v.Name, v.TotalViews}
+			})
+		if err != nil {
+			return err
+		}
+
+		saved, err := readBackup(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if saved.BackupSums != b.BackupSums {
+			return errors.New("the saved numbers differ from the export, so nothing was kept")
+		}
+		return nil
+	})
+}
+
+// writeList adds every row of a list to a table.
+func writeList[T any](ctx context.Context, tx pgx.Tx, table string, columns []string, list []T, values func(T) []any) error {
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{table}, columns, pgx.CopyFromSlice(len(list), func(i int) ([]any, error) {
+		return values(list[i]), nil
+	}))
+	if err != nil {
+		return fmt.Errorf("write %s: %w", table, err)
+	}
+	return nil
 }
