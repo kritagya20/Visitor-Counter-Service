@@ -47,7 +47,9 @@ func TestRecordVisit(t *testing.T) {
 	}{
 		{name: "counted", target: path, wantStatus: 200, wantVisits: 1, wantLoads: 1,
 			wantBody: `{"siteId":"portfolio","totalViews":5,"uniqueVisitors":2,"refreshSeconds":30,"windowMinutes":60}`},
-		{name: "largest body", target: path, body: strings.Repeat("a", 2048), wantStatus: 200, wantVisits: 1, wantLoads: 1},
+		{name: "largest body", target: path, body: `{"referrer":""}` + strings.Repeat(" ", 2048-15), wantStatus: 200, wantVisits: 1, wantLoads: 1},
+		{name: "largest body, not JSON", target: path, body: strings.Repeat("a", 2048), wantStatus: 400, wantBody: `{"error":"bad_request"}`},
+		{name: "valid body too large", target: path, body: `{"referrer":""}` + strings.Repeat(" ", 2049-15), wantStatus: 413, wantBody: `{"error":"body_too_large"}`},
 		{name: "body too large", target: path, body: strings.Repeat("a", 2049), wantStatus: 413, wantBody: `{"error":"body_too_large"}`},
 		{name: "unknown parameter", target: path + "?a=1", wantStatus: 400, wantBody: `{"error":"bad_request"}`},
 		{name: "malformed site", target: "/v1/sites/Bad_ID/visits", wantStatus: 404, wantBody: `{"error":"unknown_site"}`},

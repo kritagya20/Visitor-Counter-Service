@@ -57,7 +57,7 @@ func (db testDB) addSite(t *testing.T) visits.Site {
 
 // named returns a visitor with an address of their own, so the caps matter only where a test wants them.
 func named(site visits.Site, name string) visits.Visitor {
-	return visits.Visitor{Hash: []byte(name), NetworkHash: []byte(site.ID + " " + name)}
+	return visits.Visitor{Hash: []byte(name), NetworkHash: []byte(site.ID + " " + name), Country: "IN", Device: "mobile", Referrer: "direct"}
 }
 
 func (db testDB) visit(t *testing.T, site visits.Site, visitor string) Totals {
@@ -85,8 +85,24 @@ func (db testDB) expireWindows(t *testing.T, site visits.Site) {
 	}
 }
 
-// wantCounts checks the site's row and today's row, not only what the visitor was told.
+// wantCounts checks the site's row, today's row and the lists, not only what the visitor was told.
 func (db testDB) wantCounts(t *testing.T, site visits.Site, views, uniques int64) {
+	t.Helper()
+	db.wantTotals(t, site, views, uniques)
+	// Each list must hold every view of every day.
+	for _, list := range []string{"country", "device", "referrer"} {
+		if wrong := db.owner.count(t, `
+			SELECT count(*) FROM daily_totals d
+			WHERE site_id = $1 AND total_views IS DISTINCT FROM (
+			  SELECT sum(total_views) FROM daily_breakdown b
+			  WHERE b.site_id = d.site_id AND b.day = d.day AND dimension = $2)`, site.ID, list); wrong != 0 {
+			t.Errorf("the %s list disagrees with the views of %d days", list, wrong)
+		}
+	}
+}
+
+// wantTotals leaves out the lists, which have no views from before they existed.
+func (db testDB) wantTotals(t *testing.T, site visits.Site, views, uniques int64) {
 	t.Helper()
 	var siteViews, siteUniques, dayViews, dayUniques int64
 	err := db.owner.pool.QueryRow(t.Context(), `
@@ -405,6 +421,8 @@ func TestAPIAccountRights(t *testing.T) {
 		`INSERT INTO site_keys (key_hash, site_id) VALUES ('hack', '` + site.ID + `')`,
 		`UPDATE site_keys SET cancelled_at = NULL`,
 		`DELETE FROM site_keys`,
+		`DELETE FROM daily_breakdown`,
+		`TRUNCATE daily_breakdown`,
 	} {
 		_, err := db.api.pool.Exec(t.Context(), sql)
 		var pgErr *pgconn.PgError

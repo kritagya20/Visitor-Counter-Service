@@ -191,6 +191,17 @@ func (s *service) wantCounts(t *testing.T, site testSite, views, uniques int64) 
 	if want := [4]int64{views, uniques, views, uniques}; got != want {
 		t.Errorf("site views, site uniques, day views, day uniques = %v, want %v", got, want)
 	}
+	// Each list must hold every view.
+	for _, dimension := range []string{"country", "device", "referrer"} {
+		var listed int64
+		if err := s.owner.QueryRow(t.Context(), `
+			SELECT coalesce(sum(total_views), 0) FROM daily_breakdown WHERE site_id = $1 AND dimension = $2`, site.id, dimension).Scan(&listed); err != nil {
+			t.Fatal(err)
+		}
+		if listed != views {
+			t.Errorf("the %s list has %d views, want %d", dimension, listed, views)
+		}
+	}
 }
 
 func TestThreeLoadsAddThreeViews(t *testing.T) {

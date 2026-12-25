@@ -17,6 +17,7 @@ type fakeDB struct {
 	err, loadErr, recordErr, totalsErr error
 	pings, loads, reads                int
 	visitors                           [][]byte
+	referrers                          []string
 
 	limitErr error
 	refuse   bool     // no unit is left
@@ -48,6 +49,7 @@ func (f *fakeDB) SiteTotals(context.Context, string) (store.Totals, error) {
 
 func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitor visits.Visitor) (store.Totals, error) {
 	f.visitors = append(f.visitors, visitor.Hash)
+	f.referrers = append(f.referrers, visitor.Referrer)
 	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.recordErr
 }
 

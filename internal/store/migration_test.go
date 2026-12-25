@@ -23,6 +23,7 @@ const (
 	startingCounts = "00003_add_starting_counts.sql"
 	limitTraffic   = "00004_limit_traffic.sql"
 	verifyOwners   = "00005_verify_owners.sql"
+	breakDownViews = "00006_break_down_views.sql"
 )
 
 // alterRole finds the account's settings. They belong to the whole server, so a test must not change them.
@@ -92,7 +93,8 @@ func TestStartingCountsMigrationKeepsCounts(t *testing.T) {
 	}
 
 	db.mustMigrate(t, startingCounts, "up")
-	db.mustMigrate(t, limitTraffic, "up") // visits need it
+	db.mustMigrate(t, limitTraffic, "up") // visits need this one and the next
+	db.mustMigrate(t, breakDownViews, "up")
 	if got, want := db.visit(t, site, "ann"), (Totals{8, 4, 30, 60}); got != want {
 		t.Errorf("first visit after the migration = %+v, want %+v", got, want)
 	}
@@ -103,11 +105,11 @@ func TestStartingCountsMigrationKeepsCounts(t *testing.T) {
 
 	// The API keeps its connections and prepared statements while the columns go and come back.
 	db.mustMigrate(t, startingCounts, "down")
-	db.wantCounts(t, site, 9, 4)
+	db.wantTotals(t, site, 9, 4)
 	if _, err := db.api.RecordVisit(t.Context(), site, named(site, "bob")); err == nil {
 		t.Error("a visit succeeded without the columns it needs")
 	}
-	db.wantCounts(t, site, 9, 4)
+	db.wantTotals(t, site, 9, 4)
 	db.mustMigrate(t, startingCounts, "up")
 	if got, want := db.visit(t, site, "bob"), (Totals{10, 5, 30, 60}); got != want {
 		t.Errorf("visit after down and up = %+v, want %+v", got, want)
@@ -115,7 +117,7 @@ func TestStartingCountsMigrationKeepsCounts(t *testing.T) {
 	if got, err := db.api.SiteTotals(t.Context(), site.ID); err != nil || got != (Totals{10, 5, 30, 60}) {
 		t.Errorf("totals after down and up = %+v, %v", got, err)
 	}
-	db.wantCounts(t, site, 10, 5)
+	db.wantTotals(t, site, 10, 5)
 
 	// The rights hold for the new columns too.
 	_, err := db.api.pool.Exec(t.Context(), `UPDATE sites SET starting_views = 5`)
@@ -149,7 +151,8 @@ func TestStartingCountsMigrationLetsVisitsContinue(t *testing.T) {
 			db.mustMigrate(t, countVisits, "up")
 			if tt.direction == "down" {
 				db.mustMigrate(t, startingCounts, "up")
-				db.mustMigrate(t, limitTraffic, "up") // visits need it
+				db.mustMigrate(t, limitTraffic, "up") // visits need this one and the next
+				db.mustMigrate(t, breakDownViews, "up")
 			}
 			site := db.addSite(t)
 			reader, err := db.owner.pool.Begin(t.Context())
@@ -252,7 +255,7 @@ func TestLimitsMigrationDoesNotWaitForVisits(t *testing.T) {
 	if err := visit.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	db.wantCounts(t, site, 1, 1)
+	db.wantTotals(t, site, 1, 1)
 	if allowed, err := db.api.UseUnit(t.Context(), visits.VisitsPerMinute, []byte("address")); !allowed || err != nil {
 		t.Errorf("the API's account cannot use the new table: %v, %v", allowed, err)
 	}
@@ -261,7 +264,7 @@ func TestLimitsMigrationDoesNotWaitForVisits(t *testing.T) {
 // During a release, both versions of the code count visits to the same site.
 func TestEarlierAndCurrentCodeCountTogether(t *testing.T) {
 	db := openEmptySchema(t)
-	for _, file := range []string{countVisits, startingCounts, limitTraffic} {
+	for _, file := range []string{countVisits, startingCounts, limitTraffic, breakDownViews} {
 		db.mustMigrate(t, file, "up")
 	}
 	site := db.addSite(t)
@@ -282,7 +285,7 @@ func TestEarlierAndCurrentCodeCountTogether(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	db.wantCounts(t, site, 100, 25)
+	db.wantTotals(t, site, 100, 25)
 }
 
 // Requests queue behind a change that waits for the table, and give up after 3 seconds.
@@ -356,6 +359,8 @@ func TestAnalyticsMigrationsLetEarlierVisitsContinue(t *testing.T) {
 	}{
 		{verifyOwners, "up", nil},
 		{verifyOwners, "down", nil},
+		{breakDownViews, "up", []string{verifyOwners}},
+		{breakDownViews, "down", []string{verifyOwners}},
 	} {
 		t.Run(tt.file+" "+tt.direction, func(t *testing.T) {
 			t.Parallel() // each one waits for 2 seconds
@@ -423,5 +428,90 @@ func TestNoSiteBecomesOwnByMigrating(t *testing.T) {
 	}
 	if own := db.owner.count(t, `SELECT count(*) FROM sites WHERE own_site`); own != 0 {
 		t.Errorf("%d sites became the operator's own", own)
+	}
+}
+
+// During a release, the earlier code still counts visits, but knows no lists. They are then too small, and
+// nothing else is wrong.
+func TestEarlierVisitsAreMissingOnlyFromLists(t *testing.T) {
+	db := openEmptySchema(t)
+	for _, file := range []string{countVisits, startingCounts, limitTraffic, breakDownViews} {
+		db.mustMigrate(t, file, "up")
+	}
+	site := db.addSite(t)
+	if err := pgx.BeginFunc(t.Context(), db.api.pool, func(tx pgx.Tx) error {
+		return visitBeforeAnalytics(t.Context(), tx, site.ID, "ann")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db.visit(t, site, "bob")
+	db.wantTotals(t, site, 2, 2)
+	if listed := db.owner.count(t, `SELECT sum(total_views) FROM daily_breakdown WHERE dimension = 'device'`); listed != 1 {
+		t.Errorf("the device list has %d views, want only the current code's 1", listed)
+	}
+}
+
+// Undoing the change must not fail because somebody has just read a site's analytics.
+func TestUndoingListsMigrationKeepsOtherLimits(t *testing.T) {
+	db := openEmptySchema(t)
+	for _, file := range []string{countVisits, limitTraffic, breakDownViews} {
+		db.mustMigrate(t, file, "up")
+	}
+	statsLimit := visits.Limit{Name: "stats_minute", Max: 5, Period: time.Minute}
+	db.use(t, statsLimit, "office", true)
+	db.use(t, visits.ReadsPerMinute, "office", true)
+	db.mustMigrate(t, breakDownViews, "down")
+	if _, err := db.api.UseUnit(t.Context(), statsLimit, []byte("office")); err == nil {
+		t.Error("the undone migration still allows its limit")
+	}
+	if left := db.owner.count(t, `SELECT count(*) FROM traffic_limits WHERE limit_type = 'reads_minute' AND used = 1`); left != 1 {
+		t.Error("another limit was lost")
+	}
+	db.mustMigrate(t, breakDownViews, "up")
+	db.use(t, statsLimit, "office", true)
+}
+
+// The migration must lock the tables in the order that visits use them. Otherwise it and a visit in progress
+// could wait for each other, and PostgreSQL would stop one of them.
+func TestListsMigrationWaitsForVisitInProgress(t *testing.T) {
+	for _, direction := range []string{"up", "down"} {
+		t.Run(direction, func(t *testing.T) {
+			t.Parallel()
+			db := openEmptySchema(t)
+			for _, file := range []string{countVisits, startingCounts, limitTraffic} {
+				db.mustMigrate(t, file, "up")
+			}
+			if direction == "down" {
+				db.mustMigrate(t, breakDownViews, "up")
+			}
+			site := db.addSite(t)
+			visit, err := db.api.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = visit.Rollback(context.Background()) }()
+			if _, err := visit.Exec(t.Context(), useView, []byte("office"), "views_day", 500); err != nil {
+				t.Fatal(err)
+			}
+			var migration sync.WaitGroup
+			migration.Go(func() {
+				if err := db.migrate(t, breakDownViews, direction); err != nil {
+					t.Errorf("migration: %v", err)
+				}
+			})
+			waiting := `SELECT count(*) FROM pg_locks WHERE relation = 'traffic_limits'::regclass AND NOT granted`
+			for end := time.Now().Add(time.Second); db.owner.count(t, waiting) == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the migration never waited for the visit")
+				}
+			}
+			if _, err := visit.Exec(t.Context(), addToSite, site.ID, 1); err != nil {
+				t.Errorf("the visit could not go on: %v", err)
+			}
+			if err := visit.Commit(t.Context()); err != nil {
+				t.Error(err)
+			}
+			migration.Wait()
+		})
 	}
 }

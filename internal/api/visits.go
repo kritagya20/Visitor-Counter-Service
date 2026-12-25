@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
+	"regexp"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
@@ -17,6 +19,11 @@ const maxBody = 2 << 10
 
 // ipHeader is set by Vercel, which overwrites any value the client sends.
 const ipHeader = "X-Vercel-Forwarded-For"
+
+// countryHeader is also set by Vercel, from the visitor's address.
+const countryHeader = "X-Vercel-IP-Country"
+
+var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // totalsResponse is the body sent with a site's totals.
 type totalsResponse struct {
@@ -51,13 +58,19 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown_site")
 		return
 	}
-	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBody)); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			w.Header().Set("Connection", "close") // otherwise the server reads the rest of the body
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large")
 			return
 		}
+		writeError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	referrer, err := parseVisit(body)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}
@@ -84,13 +97,46 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		// The answer looks like any other, so a bot does not learn that it was not counted.
 		totals, err = h.db.SiteTotals(r.Context(), site.ID)
 	} else {
-		totals, err = h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
+		visitor := visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent())
+		visitor.Country, visitor.Device, visitor.Referrer = country(r), visits.Device(r.UserAgent()), visits.Unknown
+		if referrer != nil {
+			visitor.Referrer = visits.Referrer(*referrer, site.Origin)
+		}
+		totals, err = h.db.RecordVisit(r.Context(), site, visitor)
 	}
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, "no-store", newTotalsResponse(site.ID, totals))
+}
+
+// parseVisit reads the page's JSON. The referrer is nil if the page did not send one, which is not the same as
+// an empty one. Only the form is checked here: a strange referrer must not stop a visit from counting.
+func parseVisit(body []byte) (referrer *string, err error) {
+	var visit struct {
+		Referrer *string `json:"referrer"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&visit); err == io.EOF {
+		return nil, nil // no body
+	} else if err != nil {
+		return nil, fmt.Errorf("parse visit: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("text after the visit")
+	}
+	return visit.Referrer, nil
+}
+
+// country reads the visitor's country, and refuses to guess when the host did not send exactly one.
+func country(r *http.Request) string {
+	values := r.Header.Values(countryHeader)
+	if len(values) != 1 || !countryPattern.MatchString(values[0]) {
+		return visits.Unknown
+	}
+	return values[0]
 }
 
 // fromSite lets only the site's own pages go on. If it returns false, it has sent the answer. This stops other

@@ -40,6 +40,7 @@ func openClockDB(t *testing.T) clockDB {
 		`CREATE TABLE ` + schema + `.daily_totals (LIKE public.daily_totals INCLUDING ALL)`,
 		`CREATE TABLE ` + schema + `.visitor_windows (LIKE public.visitor_windows INCLUDING ALL)`,
 		`CREATE TABLE ` + schema + `.traffic_limits (LIKE public.traffic_limits INCLUDING ALL)`,
+		`CREATE TABLE ` + schema + `.daily_breakdown (LIKE public.daily_breakdown INCLUDING ALL)`,
 		`CREATE TABLE ` + schema + `.site_keys (LIKE public.site_keys INCLUDING ALL)`,
 		`CREATE TABLE ` + schema + `.clock AS SELECT pg_catalog.now() AS at`,
 		`CREATE FUNCTION ` + schema + `.now() RETURNS timestamptz LANGUAGE sql STABLE AS 'SELECT at FROM ` + schema + `.clock'`,

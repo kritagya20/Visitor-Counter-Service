@@ -21,10 +21,14 @@ func NetworkAddress(ip netip.Addr) string {
 	return block.String()
 }
 
-// Visitor is all that the service keeps of a person: hashes that hold for one site.
+// Visitor is all that the service keeps of a person: hashes that hold for one site, and names for the lists,
+// which are saved without the hashes.
 type Visitor struct {
 	Hash        []byte // the address and browser together
 	NetworkHash []byte // the address alone, for the caps
+	Country     string
+	Device      string
+	Referrer    string
 }
 
 // NewVisitor hashes a person's address and browser for one site.

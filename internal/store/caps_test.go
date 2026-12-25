@@ -16,7 +16,7 @@ var noon = time.Date(2030, 1, 1, 6, 30, 0, 0, time.UTC)
 
 // fromOffice returns a visitor who shares one address with everybody else from the office.
 func fromOffice(name string) visits.Visitor {
-	return visits.Visitor{Hash: []byte(name), NetworkHash: []byte("office")}
+	return visits.Visitor{Hash: []byte(name), NetworkHash: []byte("office"), Country: "IN", Device: "mobile", Referrer: "direct"}
 }
 
 // officeVisit records a visit from the office and checks the totals that come back.
@@ -51,6 +51,7 @@ func TestCapsHoldTogether(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range 600 {
 				visitor := visits.NewVisitor([]byte("key"), site.ID, netip.MustParseAddr(address(i)), fmt.Sprint("browser ", i))
+				visitor.Country, visitor.Device, visitor.Referrer = "IN", "mobile", "direct"
 				wg.Go(func() {
 					<-start
 					ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)

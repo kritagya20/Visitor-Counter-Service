@@ -118,9 +118,11 @@ Record a visit when the page loads. The browser sends the `Origin` header itself
 
 ```js
 const API = "https://your-deployment.vercel.app";
+const referrer = document.referrer ? new URL(document.referrer).origin : "";
 
 const response = await fetch(`${API}/v1/sites/portfolio/visits`, {
   method: "POST",
+  body: JSON.stringify({ referrer }),
   signal: AbortSignal.timeout(5000),
 });
 
@@ -129,6 +131,8 @@ if (response.ok) {
   // Display the totals.
 }
 ```
+
+The body is optional and says which website the visitor came from. Set no content type: `application/json` makes the browser ask for permission first, which this API does not answer.
 
 Run this after the page has rendered, and hide the counter if the request fails, so that an outage never affects the page.
 

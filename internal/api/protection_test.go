@@ -51,7 +51,7 @@ func startPrivateService(t *testing.T, siteCount int) (privateService, []testSit
 		_ = owner.Close(context.Background())
 	})
 	statements := []string{`CREATE SCHEMA ` + schema, `SET search_path = ` + schema + `, pg_catalog`}
-	for _, table := range []string{"sites", "daily_totals", "visitor_windows", "traffic_limits"} {
+	for _, table := range []string{"sites", "daily_totals", "daily_breakdown", "visitor_windows", "traffic_limits"} {
 		statements = append(statements, `CREATE TABLE `+table+` (LIKE public.`+table+` INCLUDING ALL)`)
 	}
 	statements = append(statements,

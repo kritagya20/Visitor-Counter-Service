@@ -119,7 +119,7 @@ func TestAddSiteWaitsForItsOwner(t *testing.T) {
 	}
 	defer db.Close()
 	site := visits.Site{ID: id, Origin: "https://example.com", WindowMinutes: 90}
-	if _, err := db.RecordVisit(t.Context(), site, visits.Visitor{Hash: []byte(id), NetworkHash: []byte(id)}); !errors.Is(err, visits.ErrUnknownSite) {
+	if _, err := db.RecordVisit(t.Context(), site, visits.Visitor{Hash: []byte(id), NetworkHash: []byte(id), Country: "IN", Device: "mobile", Referrer: "direct"}); !errors.Is(err, visits.ErrUnknownSite) {
 		t.Errorf("visit to a pending site: %v, want %v", err, visits.ErrUnknownSite)
 	}
 	if _, err := db.SiteTotals(t.Context(), id); !errors.Is(err, visits.ErrUnknownSite) {

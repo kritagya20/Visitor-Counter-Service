@@ -52,6 +52,22 @@ ON CONFLICT (site_id, day) DO UPDATE
   SET total_views = daily_totals.total_views + 1,
       unique_visitors = daily_totals.unique_visitors + EXCLUDED.unique_visitors`
 
+// addToLists counts the visit under its country, device and referrer. It must be a statement of its own after
+// addToDay. That one makes visits to a site take turns, so this one sees every referrer that is already saved,
+// and the limit of 100 a day is exact.
+const addToLists = `
+INSERT INTO daily_breakdown AS b (site_id, day, dimension, name, total_views)
+SELECT $1::text, $2::date, v.dimension, v.name, 1
+FROM (VALUES ('country', $3::text), ('device', $4::text), ('referrer', CASE
+  WHEN $5::text IN ('direct', 'unknown')
+    OR EXISTS (SELECT FROM daily_breakdown
+               WHERE site_id = $1 AND day = $2 AND dimension = 'referrer' AND name = $5)
+    OR (SELECT count(*) FROM daily_breakdown
+        WHERE site_id = $1 AND day = $2 AND dimension = 'referrer'
+          AND name NOT IN ('direct', 'unknown', 'other')) < 100
+  THEN $5 ELSE 'other' END)) AS v (dimension, name)
+ON CONFLICT (site_id, day, dimension, name) DO UPDATE SET total_views = b.total_views + 1`
+
 // addToSite returns the new totals, or no row when the site is no longer active.
 const addToSite = `
 UPDATE sites
@@ -105,6 +121,7 @@ func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitor visit
 		// All visits to a site wait for its day and its row. Sending the rest together keeps that wait short.
 		var batch pgx.Batch
 		batch.Queue(addToDay, site.ID, day, newUnique)
+		batch.Queue(addToLists, site.ID, day, visitor.Country, visitor.Device, visitor.Referrer)
 		batch.Queue(addToSite, site.ID, newUnique).QueryRow(func(row pgx.Row) error {
 			err := row.Scan(&totals.TotalViews, &totals.UniqueVisitors, &totals.RefreshSeconds, &totals.WindowMinutes)
 			if errors.Is(err, pgx.ErrNoRows) {
