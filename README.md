@@ -6,7 +6,7 @@ Static sites have nowhere to store a visitor count. This service gives them one:
 
 This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
-> **Version 1 is built, but not live yet.** The API and its commands are tested on a local computer. The deployment, the GitHub jobs, Vercel, Neon and a check of a real site have not been tried yet; see [Status](#status).
+> **Version 1 is live** at `https://visitor-counter-service.vercel.app` since 26 December 2026. No page uses it yet. [Status](#status) says what is still untested.
 
 ## Contents
 
@@ -40,9 +40,11 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Ownership checks, read keys and analytics | Built |
 | `export` and `import` admin commands | Built |
 | Load tests | Built; [results from one computer](loadtest/README.md#results) |
-| Release, daily traffic check and weekly export through GitHub Actions | Built; their scripts are tested locally, but the jobs have never run on GitHub |
-| Ownership check of a real site, by file or DNS | Built; tested only with local stand-ins |
-| Public service on Vercel and Neon: edge cache, firewall rule, address and country headers, speed | Not live yet; only the live service can prove these |
+| Daily traffic check and weekly export through GitHub Actions | Live; both have run on GitHub |
+| Automatic release through GitHub Actions | Built; its tests run on GitHub, but its deployment step has not finished there yet. The first version was deployed by hand |
+| Ownership check of a site, by file or DNS | Built; refuses a real site without the code. Accepting one is tested only with local stand-ins |
+| Public service on Vercel and Neon, with edge cache, firewall rule and address header | Live |
+| Country header from Vercel | Built; not confirmed on the live service |
 
 ## Features
 
