@@ -10,6 +10,11 @@
 .env.*
 !.env.example
 
+# Exports of the counts, and the key that opens them
+counts*.json
+*.cms
+/backup-key.pem
+
 # Vercel's local link and build output
 /.vercel/
 

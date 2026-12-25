@@ -23,6 +23,7 @@ Commands:
   add-own-site          Add a site that you own, without an ownership check
   add-site              Add someone else's site; it counts nothing until its owner is verified
   check-traffic         Fail if a site had unusual traffic yesterday
+  export                Save all counts and settings in a file
   new-code              Make a new verification code for a site, instead of the old one
   issue-key             Make the key that reads a site's analytics, and show it once
   cancel-key            Make a site's key useless
@@ -69,6 +70,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return addSite(ctx, args[1:], out)
 	case "check-traffic":
 		return checkTraffic(ctx, args[1:], out)
+	case "export":
+		return export(ctx, args[1:], out)
 	case "new-code":
 		return newCode(ctx, args[1:], out)
 	case "pause-site":
