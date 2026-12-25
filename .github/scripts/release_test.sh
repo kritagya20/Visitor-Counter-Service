@@ -60,7 +60,10 @@ run() {
     VERCEL_PROJECT_ID=secret-project CHECK_ORIGIN="${ORIGIN-https://site.example}" \
     "$release" >"$dir/output" 2>&1 || code=$?
   [ "$code" = "$2" ] || fail "$1: exit code $code, want $2"
-  [ "$(xargs <"$dir/steps")" = "$3" ] || fail "$1: steps $(xargs <"$dir/steps"), want $3"
+  # Not xargs: on Linux it runs an echo that answers "--version" with its own version.
+  local steps
+  steps=$(paste -s -d ' ' "$dir/steps")
+  [ "$steps" = "$3" ] || fail "$1: steps $steps, want $3"
   # The first step only shows the tool's version, so its message may be seen.
   if sed 1d "$dir/output" | grep -qE 'secret|987654'; then fail "$1: private text in the output"; fi
 }
