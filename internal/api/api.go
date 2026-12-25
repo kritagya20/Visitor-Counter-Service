@@ -61,7 +61,7 @@ func withoutCaching(next http.Handler) http.Handler {
 // health reports whether the service can reach its database.
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	// Random parameters and encoded letters would skip the edge cache and keep the free database awake.
-	if r.URL.RawQuery != "" || strings.Contains(r.URL.EscapedPath(), "%") {
+	if !isPlainURL(r) {
 		writeText(w, http.StatusBadRequest, "no-store", "bad request")
 		return
 	}
@@ -72,6 +72,11 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeText(w, http.StatusOK, "public, max-age=0, s-maxage=15", "ok")
+}
+
+// isPlainURL reports whether a URL has no parameters and no encoded characters. No endpoint needs either yet.
+func isPlainURL(r *http.Request) bool {
+	return r.URL.RawQuery == "" && !strings.Contains(r.URL.EscapedPath(), "%")
 }
 
 // writeText sends a short plain-text response.

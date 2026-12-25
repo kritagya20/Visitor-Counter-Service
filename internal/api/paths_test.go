@@ -1,0 +1,64 @@
+package api
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Each bad path must get the endpoint's usual error, without a redirect or a query.
+func TestBadPathsAreRefused(t *testing.T) {
+	const (
+		visit   = "POST /v1/sites/{siteId}/visits"
+		summary = "GET /v1/sites/{siteId}/summary"
+		encoded = `{"error":"bad_request"}`
+	)
+	for _, tt := range []struct {
+		method, target string
+		wantStatus     int
+		wantBody       string
+		wantRoute      string
+	}{
+		{"POST", "/v1/sites/portfoli%6F/visits", 400, encoded, visit},
+		{"POST", "/v1/sites/portfoli%6f/visits", 400, encoded, visit},
+		{"POST", "/v1/sites/portfolio/%76isits", 400, encoded, visit},
+		{"POST", "/v1/sites/portfolio%2F/visits", 400, encoded, visit},
+		{"POST", "/v1/sites/%2E%2E/visits", 400, encoded, visit},
+		{"GET", "/v1/sites/%2E/summary", 400, encoded, summary},
+	} {
+		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
+			db := &fakeDB{}
+			var logs bytes.Buffer
+			r := visitRequest("http://localhost"+tt.target, "")
+			r.Method = tt.method
+			rec := httptest.NewRecorder()
+			New(db, []byte("key"), slog.New(slog.NewJSONHandler(&logs, nil))).ServeHTTP(rec, r)
+
+			if body := strings.TrimSpace(rec.Body.String()); rec.Code != tt.wantStatus || body != tt.wantBody {
+				t.Errorf("answer = %d %s, want %d %s", rec.Code, body, tt.wantStatus, tt.wantBody)
+			}
+			header := rec.Header()
+			if header.Get("Location") != "" || header.Get("Cache-Control") != "no-store" {
+				t.Errorf("Location = %q, Cache-Control = %q, want none and no-store", header.Get("Location"), header.Get("Cache-Control"))
+			}
+			wantVary, wantAllowed := "", ""
+			switch tt.wantRoute {
+			case visit:
+				wantVary = "Origin"
+			case summary:
+				wantAllowed = "*"
+			}
+			if header.Get("Vary") != wantVary || header.Get("Access-Control-Allow-Origin") != wantAllowed {
+				t.Errorf("Vary = %q, allowed origin = %q, want %q and %q", header.Get("Vary"), header.Get("Access-Control-Allow-Origin"), wantVary, wantAllowed)
+			}
+			if lines := logLines(t, logs.String()); len(lines) != 1 || lines[0]["route"] != tt.wantRoute || lines[0]["status"] != float64(tt.wantStatus) {
+				t.Errorf("log = %s, want one line with route %q and status %d", &logs, tt.wantRoute, tt.wantStatus)
+			}
+			if len(db.visitors)+db.loads+db.reads+db.pings > 0 {
+				t.Error("a refused path reached the database")
+			}
+		})
+	}
+}

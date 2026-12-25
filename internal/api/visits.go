@@ -42,7 +42,7 @@ func newTotalsResponse(siteID string, totals store.Totals) totalsResponse {
 func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 	// The allowed origin differs per site, so caches must keep the answers apart.
 	w.Header().Set("Vary", "Origin")
-	if r.URL.RawQuery != "" {
+	if !isPlainURL(r) {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}

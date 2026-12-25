@@ -35,7 +35,8 @@ paths:
       summary: Record a page load and return the new totals
       description: >
         Call this once when a page loads. The browser sends the Origin header itself, and it must match
-        the origin registered for the site. A repeated call counts as another view.
+        the origin registered for the site. A repeated call counts as another view. It takes no URL
+        parameters and no encoded characters in the path.
       parameters:
         - $ref: "#/components/parameters/SiteId"
       responses:

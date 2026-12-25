@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
@@ -14,7 +13,7 @@ func (h *handler) summary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	// Random parameters and encoded letters would skip the edge cache.
-	if r.URL.RawQuery != "" || strings.Contains(r.URL.EscapedPath(), "%") {
+	if !isPlainURL(r) {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}
