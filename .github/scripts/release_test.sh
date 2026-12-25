@@ -15,7 +15,10 @@ fail() {
 # Each stand-in writes down its step. BREAK names the step that goes wrong, and how.
 cat >"$dir/npx" <<'S'
 #!/usr/bin/env bash
-shift 2 # --yes vercel@version
+[[ "$1 $2" =~ ^--yes\ vercel@[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1 # always one exact version
+shift 2
+# Without --skip-domain, the new version would be live before anyone has checked it.
+[ "$1" != deploy ] || [ "$*" = "deploy --prod --skip-domain --yes" ] || exit 1
 echo "$1" >>"$DIR/steps"
 echo "secret-message" >&2
 case "$1:$BREAK" in
@@ -41,6 +44,7 @@ S
 cat >"$dir/answer" <<'S'
 #!/usr/bin/env bash
 # Behaves like curl: the answer is shown unless it is sent to /dev/null.
+case " $* " in *" --max-time "*) ;; *) exit 1 ;; esac # a check must not wait for ever
 case " $* " in *" --output /dev/null "*) ;; *) echo '{"totalViews":987654}' ;; esac
 case " $* " in *" --header Origin: https://site.example "*) status=200 ;; *) status=403 ;; esac
 [ "$BREAK" != "$1-503" ] || status=503
