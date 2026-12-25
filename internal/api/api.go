@@ -63,12 +63,12 @@ func withoutCaching(next http.Handler) http.Handler {
 // redirect. An empty part, "." or ".." becomes "_", which is never a valid name, so the usual 404 follows.
 func withoutRedirects(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest, found := strings.CutPrefix(r.URL.EscapedPath(), "/v1/")
-		if !found {
+		// The decoded path, because the router also treats /%761/ as /v1/.
+		if !strings.HasPrefix(r.URL.Path, "/v1/") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		parts := strings.Split(rest, "/")
+		parts := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
 		for i, part := range parts {
 			if part == "" || part == "." || part == ".." {
 				parts[i] = "_"
@@ -77,7 +77,7 @@ func withoutRedirects(next http.Handler) http.Handler {
 		// The router compares the encoded form, so both forms must change. The caller's request stays as it is.
 		changed := *r
 		changed.URL = new(*r.URL)
-		changed.URL.RawPath = "/v1/" + strings.Join(parts, "/")
+		changed.URL.RawPath = "/" + strings.Join(parts, "/")
 		changed.URL.Path, _ = url.PathUnescape(changed.URL.RawPath) // cannot fail: EscapedPath is always valid
 		next.ServeHTTP(w, &changed)
 	})

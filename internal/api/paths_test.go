@@ -45,6 +45,9 @@ func TestBadPathsAreRefused(t *testing.T) {
 		{"POST", "/v1/sites/../%76isits", 400, encoded, visit},
 		{"GET", "/v1/sites/%2E/summary", 400, encoded, summary},
 		{"GET", "/v1/sites//%73ummary", 400, encoded, summary},
+		{"GET", "/%761/sites/../summary", 400, encoded, summary},
+		{"POST", "/%76%31/sites//visits", 400, encoded, visit},
+		{"GET", "/v1%2Fsites/../summary", 404, noRoute, ""},
 	} {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
 			db := &fakeDB{}
