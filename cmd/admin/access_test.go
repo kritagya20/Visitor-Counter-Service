@@ -21,6 +21,8 @@ import (
 
 var codePattern = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
 
+var keyPattern = regexp.MustCompile(`vck_[0-9A-Za-z_-]*`)
+
 // runCommand runs a command that must work, and returns what it printed.
 func runCommand(t *testing.T, args ...string) string {
 	t.Helper()
@@ -249,6 +251,102 @@ func TestVerifySite(t *testing.T) {
 	}
 	id = "test-missing"
 	if err := verify(never); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: %v, want %v", err, visits.ErrUnknownSite)
+	}
+}
+
+func TestIssueKeyShowsItOnce(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id, code := addPendingSite(t, conn)
+	issue := func(options ...string) (string, error) {
+		var out strings.Builder
+		err := issueKey(t.Context(), append([]string{"-id", id}, options...), &out, checkerFunc(func(_, _ string, codeHash []byte) error {
+			if sum := sha256.Sum256([]byte(code)); string(codeHash) != string(sum[:]) {
+				return access.ErrNoCode
+			}
+			return nil
+		}))
+		return out.String(), err
+	}
+	wantRefused := func(name, about string, options ...string) {
+		t.Helper()
+		out, err := issue(options...)
+		if err == nil || !strings.Contains(err.Error(), about) {
+			t.Errorf("%s: %v, want an error about %q", name, err, about)
+		}
+		if strings.Contains(out+fmt.Sprint(err), "vck_") {
+			t.Errorf("%s: a key was shown: %s %v", name, out, err)
+		}
+	}
+	wantIssued := func(options ...string) string {
+		t.Helper()
+		out, err := issue(options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := keyPattern.FindAllString(out, -1)
+		if len(keys) != 1 {
+			t.Fatalf("output shows %d keys, want 1:\n%s", len(keys), out)
+		}
+		wantNotStored(t, conn, keys[0])
+		sum := sha256.Sum256([]byte(keys[0]))
+		var active bool
+		if err := conn.QueryRow(t.Context(), `SELECT cancelled_at IS NULL FROM site_keys WHERE site_id = $1 AND key_hash = $2`, id, sum[:]).Scan(&active); err != nil || !active {
+			t.Errorf("the key's own hash is not saved: %v", err)
+		}
+		return keys[0]
+	}
+
+	wantRefused("pending site", "verify-site")
+	if _, err := conn.Exec(t.Context(), `UPDATE sites SET state = 'active' WHERE site_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	right := code
+	code = "another"
+	wantRefused("code not published", access.ErrNoCode.Error())
+	code = right
+	first := wantIssued()
+	wantRefused("used code", "new-code", "-replace")
+
+	code = codePattern.FindString(runCommand(t, "new-code", "-id", id))
+	wantRefused("second key", "-replace")
+	if second := wantIssued("-replace"); second == first {
+		t.Error("the new key is the old one")
+	}
+	runCommand(t, "cancel-key", "-id", id)
+	if n := countKeys(t, conn, id); n != 0 {
+		t.Errorf("%d keys work after cancelling", n)
+	}
+}
+
+func countKeys(t *testing.T, conn *pgx.Conn, id string) (n int) {
+	t.Helper()
+	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM site_keys WHERE site_id = $1 AND cancelled_at IS NULL`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestIssueKeyForOwnSite(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id := newSiteID(t, conn)
+	runCommand(t, "add-own-site", "-id", id, "-origin", "http://localhost:5173")
+	never := checkerFunc(func(string, string, []byte) error {
+		t.Error("an own site was asked for a code")
+		return nil
+	})
+	var out strings.Builder
+	if err := issueKey(t.Context(), []string{"-id", id}, &out, never); err != nil || len(keyPattern.FindAllString(out.String(), -1)) != 1 {
+		t.Errorf("issue-key printed %q, %v", &out, err)
+	}
+	out.Reset()
+	if err := issueKey(t.Context(), []string{"-id", id}, &out, never); !errors.Is(err, store.ErrKeyExists) || out.Len() > 0 {
+		t.Errorf("second key printed %q, %v, want %v", &out, err, store.ErrKeyExists)
+	}
+	if n := countKeys(t, conn, id); n != 1 {
+		t.Errorf("%d keys work, want 1", n)
+	}
+	if err := issueKey(t.Context(), []string{"-id", "test-missing"}, &out, never); !errors.Is(err, visits.ErrUnknownSite) {
 		t.Errorf("missing site: %v, want %v", err, visits.ErrUnknownSite)
 	}
 }

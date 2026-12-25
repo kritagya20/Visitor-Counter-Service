@@ -15,6 +15,10 @@ func TestCodesAreRandomAndHashed(t *testing.T) {
 	if want := sha256.Sum256([]byte(first)); !bytes.Equal(Hash(first), want[:]) {
 		t.Error("the hash is not the SHA-256 of the whole text")
 	}
+	first, second = NewKey(), NewKey()
+	if !regexp.MustCompile(`^vck_[0-9A-Za-z_-]{43}$`).MatchString(first) || first == second {
+		t.Errorf("keys = %q and %q, want two different ones of 32 bytes", first, second)
+	}
 }
 
 func TestHostToCheck(t *testing.T) {

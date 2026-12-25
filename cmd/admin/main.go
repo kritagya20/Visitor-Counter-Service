@@ -24,6 +24,8 @@ Commands:
   add-site              Add someone else's site; it counts nothing until its owner is verified
   check-traffic         Fail if a site had unusual traffic yesterday
   new-code              Make a new verification code for a site, instead of the old one
+  issue-key             Make the key that reads a site's analytics, and show it once
+  cancel-key            Make a site's key useless
   pause-site            Stop counting visits to a site; its totals stay readable
   resume-site           Count visits to a paused site again
   set-site              Change some of a site's settings
@@ -69,9 +71,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "new-code":
 		return newCode(ctx, args[1:], out)
 	case "pause-site":
-		return changeState(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
+		return changeSite(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
 	case "resume-site":
-		return changeState(ctx, args, out, (*store.Store).ResumeSite, "Resumed %s. It starts counting within a minute.\n")
+		return changeSite(ctx, args, out, (*store.Store).ResumeSite, "Resumed %s. It starts counting within a minute.\n")
 	case "set-site":
 		return setSite(ctx, args[1:], out)
 	case "set-starting-counts":
@@ -82,6 +84,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return verifySite(ctx, args[1:], out, checker)
+	case "issue-key":
+		checker, err := newChecker(out)
+		if err != nil {
+			return err
+		}
+		return issueKey(ctx, args[1:], out, checker)
+	case "cancel-key":
+		return changeSite(ctx, args, out, (*store.Store).CancelKey, "Cancelled the key of %s. It no longer works.\n")
 	}
 	return fmt.Errorf("unknown command %q; run with -h for help", args[0])
 }
@@ -171,8 +181,8 @@ func setSite(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// changeState runs a command that needs only a site ID, and then prints the message.
-func changeState(ctx context.Context, args []string, out io.Writer,
+// changeSite runs a command that needs only a site ID, and then prints the message.
+func changeSite(ctx context.Context, args []string, out io.Writer,
 	change func(*store.Store, context.Context, string) error, message string) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(out)

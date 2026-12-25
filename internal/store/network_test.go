@@ -28,10 +28,11 @@ type proxy struct {
 // openThroughProxy connects as the API's account, with the proxy in between.
 func openThroughProxy(t *testing.T) (*proxy, *Store) {
 	t.Helper()
-	return openThroughSlowProxy(t, 0)
+	return openThroughSlowProxy(t, 0, "-c%20role%3Dcounter_api")
 }
 
-func openThroughSlowProxy(t *testing.T, delay time.Duration) (*proxy, *Store) {
+// openThroughSlowProxy takes the delay of every message, and options that choose the account.
+func openThroughSlowProxy(t *testing.T, delay time.Duration, options string) (*proxy, *Store) {
 	t.Helper()
 	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
@@ -45,7 +46,7 @@ func openThroughSlowProxy(t *testing.T, delay time.Duration) (*proxy, *Store) {
 	go p.serve(listener)
 
 	address.Host = listener.Addr().String()
-	s, err := Open(t.Context(), address.String()+"&options=-c%20role%3Dcounter_api")
+	s, err := Open(t.Context(), address.String()+"&options="+options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +185,7 @@ func TestReadsWorkWhenEachTripIsSlow(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	site := db.addSite(t)
-	_, s := openThroughSlowProxy(t, pingTimeout*6/10) // so there and back takes longer than a check may
+	_, s := openThroughSlowProxy(t, pingTimeout*6/10, "-c%20role%3Dcounter_api") // so there and back takes longer than a check may
 	for read := range 2 {
 		ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)
 		_, err := s.SiteTotals(ctx, site.ID)
@@ -200,7 +201,7 @@ func TestUnusedNewConnectionIsCheckedLater(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	site := db.addSite(t)
-	p, s := openThroughSlowProxy(t, 20*time.Millisecond)
+	p, s := openThroughSlowProxy(t, 20*time.Millisecond, "-c%20role%3Dcounter_api")
 	ctx, leave := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer leave()
 	if err := s.Ping(ctx); err == nil {

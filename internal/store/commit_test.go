@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// openLosingCommits connects through a proxy that passes on every COMMIT, but hangs up instead of
-// returning the answer. The visit is saved, and the API cannot know.
-func openLosingCommits(t *testing.T) *Store {
+// openLosingCommits connects with an account's rights through a proxy that passes on every COMMIT, but hangs up
+// instead of returning the answer. The change is saved, and the program cannot know.
+func openLosingCommits(t *testing.T, options string) *Store {
 	t.Helper()
 	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
@@ -58,7 +58,7 @@ func openLosingCommits(t *testing.T) *Store {
 		}
 	}()
 	address.Host = listener.Addr().String()
-	s, err := Open(t.Context(), address.String()+"&options=-c%20role%3Dcounter_api")
+	s, err := Open(t.Context(), address.String()+"&options="+options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func openLosingCommits(t *testing.T) *Store {
 func TestVisitIsNotRepeatedWhenCommitAnswerIsLost(t *testing.T) {
 	db := openTestDB(t)
 	site := db.addSite(t)
-	if _, err := openLosingCommits(t).RecordVisit(t.Context(), site, named(site, "ann")); err == nil {
+	if _, err := openLosingCommits(t, "-c%20role%3Dcounter_api").RecordVisit(t.Context(), site, named(site, "ann")); err == nil {
 		t.Error("the visit was reported as saved, but its answer was lost")
 	}
 	db.wantCounts(t, site, 1, 1)

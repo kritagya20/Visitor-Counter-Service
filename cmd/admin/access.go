@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -127,4 +128,40 @@ func checkOwner(ctx context.Context, checker ownerChecker, method string, site s
 		return err
 	}
 	return checker.Check(ctx, method, host, site.CodeHash)
+}
+
+// issueKey makes the key that reads a site's analytics. For someone else's site, the owner must publish a code
+// first, so that nobody else can ask for the key.
+func issueKey(ctx context.Context, args []string, out io.Writer, checker ownerChecker) error {
+	flags := flag.NewFlagSet("issue-key", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	method := addMethod(flags)
+	replace := flags.Bool("replace", false, "cancel the site's current key")
+	if err := parseOptions(flags, args, id); err != nil {
+		return err
+	}
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	site, err := db.SiteOwnership(ctx, *id)
+	if err != nil {
+		return err
+	}
+	if site.State == "pending" {
+		return errors.New("the site is pending; run verify-site first")
+	}
+	if !site.Own {
+		if err := checkOwner(ctx, checker, *method, site); err != nil {
+			return err
+		}
+	}
+	key := access.NewKey()
+	if err := db.IssueKey(ctx, *id, site.CodeHash, access.Hash(key), *replace); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "The key for %s is shown only now. Keep it secret, and never put it in a web page:\n\n%s\n", *id, key)
+	return nil
 }
