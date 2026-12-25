@@ -28,6 +28,7 @@ Commands:
   resume-site           Count visits to a paused site again
   set-site              Change some of a site's settings
   set-starting-counts   Set the numbers that are added to a site's counts
+  verify-site           Check that the owner published the code, and start counting
 
 Run "admin <command> -h" to see a command's options.
 `
@@ -75,6 +76,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return setSite(ctx, args[1:], out)
 	case "set-starting-counts":
 		return setStartingCounts(ctx, args[1:], out)
+	case "verify-site":
+		checker, err := newChecker(out)
+		if err != nil {
+			return err
+		}
+		return verifySite(ctx, args[1:], out, checker)
 	}
 	return fmt.Errorf("unknown command %q; run with -h for help", args[0])
 }

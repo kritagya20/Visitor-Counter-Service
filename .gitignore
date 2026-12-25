@@ -13,6 +13,9 @@
 # Vercel's local link and build output
 /.vercel/
 
+# Files for the local stand-in of the ownership check
+/standin/
+
 # Go build and test output
 /server
 /admin

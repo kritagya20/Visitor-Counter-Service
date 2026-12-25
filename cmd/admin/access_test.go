@@ -7,12 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kritagya20/Visitor-Counter-Service/internal/access"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
@@ -180,5 +182,73 @@ func TestAddSiteRefusesUncheckableOrigins(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "no port") {
 			t.Errorf("%s: %v, want a refusal", origin, err)
 		}
+	}
+}
+
+// checkerFunc stands in for the network, with a rule that the test chooses.
+type checkerFunc func(method, host string, codeHash []byte) error
+
+func (f checkerFunc) Check(_ context.Context, method, host string, codeHash []byte) error {
+	return f(method, host, codeHash)
+}
+
+func stateOf(t *testing.T, conn *pgx.Conn, id string) (state string) {
+	t.Helper()
+	if err := conn.QueryRow(t.Context(), `SELECT state FROM sites WHERE site_id = $1`, id).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func TestVerifySite(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id, code := addPendingSite(t, conn)
+	verify := func(checker checkerFunc, more ...string) error {
+		return verifySite(t.Context(), append([]string{"-id", id}, more...), &strings.Builder{}, checker)
+	}
+	published := func(want string) checkerFunc {
+		return func(method, host string, codeHash []byte) error {
+			sum := sha256.Sum256([]byte(code))
+			if method != want || host != "example.com" || string(codeHash) != string(sum[:]) {
+				return fmt.Errorf("asked for %s of %s", method, host)
+			}
+			return nil
+		}
+	}
+
+	if err := verify(func(string, string, []byte) error { return access.ErrNoCode }); !errors.Is(err, access.ErrNoCode) {
+		t.Errorf("code not published: %v, want %v", err, access.ErrNoCode)
+	}
+	// The code changes while the site is asked for it.
+	err := verify(func(string, string, []byte) error {
+		code = codePattern.FindString(runCommand(t, "new-code", "-id", id))
+		return nil
+	})
+	if !errors.Is(err, store.ErrCodeNotValid) || stateOf(t, conn, id) != "pending" {
+		t.Errorf("replaced meanwhile: %v, site %s", err, stateOf(t, conn, id))
+	}
+	if err := verify(published("dns"), "-method", "dns"); err != nil || stateOf(t, conn, id) != "active" {
+		t.Errorf("right code: %v, site %s", err, stateOf(t, conn, id))
+	}
+
+	never := func(string, string, []byte) error {
+		t.Error("the site was asked, although the answer could not help")
+		return nil
+	}
+	if err := verify(never); err == nil || !strings.Contains(err.Error(), "active, not pending") {
+		t.Errorf("active site: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), `UPDATE sites SET state = 'pending', verify_code_created_at = now() - interval '168 hours' WHERE site_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(never); !errors.Is(err, store.ErrCodeNotValid) {
+		t.Errorf("old code: %v, want %v", err, store.ErrCodeNotValid)
+	}
+	if err := verifySite(t.Context(), nil, &strings.Builder{}, checkerFunc(never)); err == nil || !strings.Contains(err.Error(), "-id") {
+		t.Errorf("without ID: %v, want an error about -id", err)
+	}
+	id = "test-missing"
+	if err := verify(never); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: %v, want %v", err, visits.ErrUnknownSite)
 	}
 }
