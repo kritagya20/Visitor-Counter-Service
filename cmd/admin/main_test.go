@@ -31,6 +31,11 @@ func TestRunRefusesBadInput(t *testing.T) {
 
 		"argument for the traffic check": {[]string{"check-traffic", "extra"}, "unexpected argument"},
 
+		"new site without ID":     {[]string{"add-site", "-origin", "https://example.com"}, "-id"},
+		"new site, bad origin":    {[]string{"add-site", "-id", "a", "-origin", "https://example.com/page"}, "origin"},
+		"new site, short refresh": {[]string{"add-site", "-id", "a", "-origin", "https://example.com", "-refresh", "14"}, "refresh interval"},
+		"code without ID":         {[]string{"new-code"}, "-id"},
+
 		"pause without ID":  {[]string{"pause-site"}, "-id"},
 		"resume without ID": {[]string{"resume-site"}, "-id"},
 

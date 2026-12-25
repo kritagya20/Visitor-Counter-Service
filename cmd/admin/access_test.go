@@ -1,0 +1,184 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
+	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
+)
+
+var codePattern = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
+
+// runCommand runs a command that must work, and returns what it printed.
+func runCommand(t *testing.T, args ...string) string {
+	t.Helper()
+	var out strings.Builder
+	if err := run(t.Context(), args, &out); err != nil {
+		t.Fatalf("%s: %v", strings.Join(args, " "), err)
+	}
+	return out.String()
+}
+
+// newSiteID returns an unused ID, and removes the site after the test.
+func newSiteID(t *testing.T, conn *pgx.Conn) string {
+	t.Helper()
+	id := "test-" + strings.ToLower(rand.Text())
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), `DELETE FROM sites WHERE site_id = $1`, id) // leftover test rows are harmless
+	})
+	return id
+}
+
+// addPendingSite adds a site through the command, and returns its code.
+func addPendingSite(t *testing.T, conn *pgx.Conn) (id, code string) {
+	t.Helper()
+	id = newSiteID(t, conn)
+	return id, codePattern.FindString(runCommand(t, "add-site", "-id", id, "-origin", "https://example.com"))
+}
+
+// secretForms lists every way in which a code or key could end up in a table or a log.
+func secretForms(secret string) []string {
+	forms := []string{secret, hex.EncodeToString([]byte(secret))}
+	random, isKey := strings.CutPrefix(secret, "vck_")
+	if !isKey {
+		return forms // a code is already the hexadecimal form of its bytes
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(random)
+	withoutPrefix := sha256.Sum256([]byte(random))
+	return append(forms, random, hex.EncodeToString(raw), hex.EncodeToString(withoutPrefix[:]))
+}
+
+// wantNotStored looks for a secret in every row of every table.
+func wantNotStored(t *testing.T, conn *pgx.Conn, secret string) {
+	t.Helper()
+	if len(secret) < 40 {
+		t.Fatalf("%q is no secret, so nothing would be checked", secret)
+	}
+	rows, err := conn.Query(t.Context(), `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(tables) < 5 {
+		t.Fatalf("tables = %v, %v", tables, err)
+	}
+	for _, table := range tables {
+		var text string
+		if err := conn.QueryRow(t.Context(), `SELECT coalesce(string_agg(r::text, E'\n'), '') FROM `+pgx.Identifier{table}.Sanitize()+` r`).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		for _, form := range secretForms(secret) {
+			if strings.Contains(text, form) {
+				t.Errorf("%s contains a secret as %q", table, form)
+			}
+		}
+	}
+}
+
+func TestAddSiteWaitsForItsOwner(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id := newSiteID(t, conn)
+	printed := runCommand(t, "add-site", "-id", id, "-origin", "https://Example.com:443", "-window", "90")
+	code := codePattern.FindString(printed)
+	for _, want := range []string{
+		"https://example.com/visitor-counter-verification.txt", "_visitor-counter.example.com", "visitor-counter-verification=" + code, "within 7 days",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("the output does not name %q:\n%s", want, printed)
+		}
+	}
+	var got string
+	if err := conn.QueryRow(t.Context(), `
+		SELECT concat_ws(' ', origin, state, own_site, analytics_public, refresh_seconds, window_minutes, verify_code_hash = sha256(convert_to($2, 'UTF8')),
+			now() - verify_code_created_at < interval '1 minute')
+		FROM sites WHERE site_id = $1`, id, code).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://example.com pending f f 30 90 t t"; got != want {
+		t.Errorf("site = %q, want %q", got, want)
+	}
+	wantNotStored(t, conn, code)
+
+	db, err := openDatabase(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	site := visits.Site{ID: id, Origin: "https://example.com", WindowMinutes: 90}
+	if _, err := db.RecordVisit(t.Context(), site, visits.Visitor{Hash: []byte(id), NetworkHash: []byte(id)}); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("visit to a pending site: %v, want %v", err, visits.ErrUnknownSite)
+	}
+	if _, err := db.SiteTotals(t.Context(), id); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("totals of a pending site: %v, want %v", err, visits.ErrUnknownSite)
+	}
+
+	var out strings.Builder
+	if err := run(t.Context(), []string{"add-site", "-id", id, "-origin", "https://example.com"}, &out); !errors.Is(err, store.ErrSiteExists) {
+		t.Errorf("same ID again: %v, want %v", err, store.ErrSiteExists)
+	}
+	if codePattern.MatchString(out.String()) {
+		t.Error("a refused command printed a code")
+	}
+}
+
+func TestNewCodeReplacesTheOld(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id, old := addPendingSite(t, conn)
+	if _, err := conn.Exec(t.Context(), `UPDATE sites SET verify_code_created_at = now() - interval '30 days' WHERE site_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"pending", "active", "paused"} {
+		if _, err := conn.Exec(t.Context(), `UPDATE sites SET state = $2 WHERE site_id = $1`, id, state); err != nil {
+			t.Fatal(err)
+		}
+		code := codePattern.FindString(runCommand(t, "new-code", "-id", id))
+		if code == old {
+			t.Error("the code did not change")
+		}
+		var ok bool
+		if err := conn.QueryRow(t.Context(), `
+			SELECT state = $2 AND verify_code_hash = sha256(convert_to($3, 'UTF8')) AND now() - verify_code_created_at < interval '1 minute'
+			FROM sites WHERE site_id = $1`, id, state, code).Scan(&ok); err != nil || !ok {
+			t.Errorf("%s site: the new code was not saved, or the state changed: %v", state, err)
+		}
+		wantNotStored(t, conn, code)
+		old = code
+	}
+}
+
+func TestOwnSitesNeedNoCode(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id := newSiteID(t, conn)
+	runCommand(t, "add-own-site", "-id", id, "-origin", "https://example.com")
+	var out strings.Builder
+	if err := run(t.Context(), []string{"new-code", "-id", id}, &out); !errors.Is(err, store.ErrOwnSite) || out.Len() > 0 {
+		t.Errorf("printed %q, %v, want %v", &out, err, store.ErrOwnSite)
+	}
+	var got string
+	if err := conn.QueryRow(t.Context(), `SELECT concat_ws(' ', state, own_site, verify_code_hash IS NULL) FROM sites WHERE site_id = $1`, id).Scan(&got); err != nil || got != "active t t" {
+		t.Errorf("own site = %q, %v", got, err)
+	}
+	if err := run(t.Context(), []string{"new-code", "-id", "test-missing"}, &out); !errors.Is(err, visits.ErrUnknownSite) {
+		t.Errorf("missing site: %v, want %v", err, visits.ErrUnknownSite)
+	}
+}
+
+func TestAddSiteRefusesUncheckableOrigins(t *testing.T) {
+	t.Setenv("ADMIN_DATABASE_URL", "")
+	for _, origin := range []string{"http://localhost", "http://localhost:5173", "https://example.com:8443"} {
+		err := run(t.Context(), []string{"add-site", "-id", "my-site", "-origin", origin}, &strings.Builder{})
+		if err == nil || !strings.Contains(err.Error(), "no port") {
+			t.Errorf("%s: %v, want a refusal", origin, err)
+		}
+	}
+}

@@ -22,6 +22,7 @@ const (
 	countVisits    = "00001_count_visits.sql"
 	startingCounts = "00003_add_starting_counts.sql"
 	limitTraffic   = "00004_limit_traffic.sql"
+	verifyOwners   = "00005_verify_owners.sql"
 )
 
 // alterRole finds the account's settings. They belong to the whole server, so a test must not change them.
@@ -314,5 +315,113 @@ func TestUndoingLimitsMigrationGivesUp(t *testing.T) {
 	var pgErr *pgconn.PgError
 	if !errors.As(undoErr, &pgErr) || pgErr.Code != "55P03" { // lock_not_available
 		t.Errorf("migration = %v, want it to give up waiting", undoErr)
+	}
+}
+
+// visitBeforeAnalytics counts a visit the way the code did before sites had owners and analytics.
+func visitBeforeAnalytics(ctx context.Context, tx pgx.Tx, siteID, visitor string) error {
+	var day time.Time
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO traffic_limits AS t (address_hash, limit_type, used, expires_at)
+		VALUES ($1, 'views_day', 1, ((now() AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+		ON CONFLICT (address_hash, limit_type) DO UPDATE SET used = t.used + 1 WHERE t.used < 500
+		RETURNING (expires_at AT TIME ZONE 'Asia/Kolkata')::date - 1`, []byte(siteID+" "+visitor)).Scan(&day); err != nil {
+		return err
+	}
+	claim, err := tx.Exec(ctx, `
+		INSERT INTO visitor_windows (site_id, visitor_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => 60))
+		ON CONFLICT (site_id, visitor_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at WHERE visitor_windows.expires_at <= now()`,
+		siteID, []byte(visitor))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO daily_totals (site_id, day, total_views, unique_visitors) VALUES ($1, $2, 1, $3)
+		ON CONFLICT (site_id, day) DO UPDATE
+		  SET total_views = daily_totals.total_views + 1, unique_visitors = daily_totals.unique_visitors + EXCLUDED.unique_visitors`,
+		siteID, day, claim.RowsAffected()); err != nil {
+		return err
+	}
+	return tx.QueryRow(ctx, `
+		UPDATE sites SET total_views = total_views + 1, unique_visitors = unique_visitors + $2 WHERE site_id = $1 AND state = 'active'
+		RETURNING total_views + starting_views`, siteID, claim.RowsAffected()).Scan(new(int64))
+}
+
+// Both of these migrations lock the table of sites, which every visit needs.
+func TestAnalyticsMigrationsLetEarlierVisitsContinue(t *testing.T) {
+	earlier := []string{countVisits, startingCounts, limitTraffic}
+	for _, tt := range []struct {
+		file, direction string
+		before          []string // what this migration builds on
+	}{
+		{verifyOwners, "up", nil},
+		{verifyOwners, "down", nil},
+	} {
+		t.Run(tt.file+" "+tt.direction, func(t *testing.T) {
+			t.Parallel() // each one waits for 2 seconds
+			db := openEmptySchema(t)
+			for _, file := range append(earlier, tt.before...) {
+				db.mustMigrate(t, file, "up")
+			}
+			site := db.addSite(t)
+			count := func(visitor string) error {
+				return pgx.BeginFunc(t.Context(), db.api.pool, func(tx pgx.Tx) error {
+					return visitBeforeAnalytics(t.Context(), tx, site.ID, visitor)
+				})
+			}
+			if err := count("before"); err != nil {
+				t.Fatal(err)
+			}
+			if tt.direction == "down" {
+				db.mustMigrate(t, tt.file, "up")
+				if err := count("between"); err != nil {
+					t.Errorf("a visit by the earlier code on the new tables: %v", err)
+				}
+			}
+
+			open, err := db.api.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = open.Rollback(context.Background()) }()
+			if err := visitBeforeAnalytics(t.Context(), open, site.ID, "slow"); err != nil {
+				t.Fatal(err)
+			}
+			err = db.migrate(t, tt.file, tt.direction)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "55P03" { // lock_not_available
+				t.Errorf("migration = %v, want it to give up waiting", err)
+			}
+			if err := open.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			db.mustMigrate(t, tt.file, tt.direction)
+			if err := count("after"); err != nil {
+				t.Errorf("a visit by the earlier code after the migration: %v", err)
+			}
+			views := int64(3)
+			if tt.direction == "down" {
+				views = 4
+			}
+			var got [2]int64
+			if err := db.owner.pool.QueryRow(t.Context(), `SELECT s.total_views, d.total_views FROM sites s JOIN daily_totals d USING (site_id)`).Scan(&got[0], &got[1]); err != nil || got != [2]int64{views, views} {
+				t.Errorf("site and day have %v views, %v, want %d", got, err, views)
+			}
+		})
+	}
+}
+
+// Otherwise other people's sites would skip the ownership check after a repair.
+func TestNoSiteBecomesOwnByMigrating(t *testing.T) {
+	db := openEmptySchema(t)
+	for _, file := range []string{countVisits, startingCounts, limitTraffic} {
+		db.mustMigrate(t, file, "up")
+	}
+	db.addSite(t)
+	for _, direction := range []string{"up", "down", "up"} {
+		db.mustMigrate(t, verifyOwners, direction)
+	}
+	if own := db.owner.count(t, `SELECT count(*) FROM sites WHERE own_site`); own != 0 {
+		t.Errorf("%d sites became the operator's own", own)
 	}
 }

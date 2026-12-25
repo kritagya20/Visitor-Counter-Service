@@ -1,0 +1,32 @@
+package access
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"regexp"
+	"testing"
+)
+
+func TestCodesAreRandomAndHashed(t *testing.T) {
+	first, second := NewCode(), NewCode()
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(first) || first == second {
+		t.Errorf("codes = %q and %q, want two different ones of 32 bytes", first, second)
+	}
+	if want := sha256.Sum256([]byte(first)); !bytes.Equal(Hash(first), want[:]) {
+		t.Error("the hash is not the SHA-256 of the whole text")
+	}
+}
+
+func TestHostToCheck(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://example.com":      "example.com",
+		"https://www.example.com":  "www.example.com",
+		"https://example.com:8443": "",
+		"http://localhost":         "",
+		"http://localhost:5173":    "",
+	} {
+		if got, err := HostToCheck(origin); got != want || (err == nil) != (want != "") {
+			t.Errorf("HostToCheck(%q) = %q, %v, want %q", origin, got, err, want)
+		}
+	}
+}

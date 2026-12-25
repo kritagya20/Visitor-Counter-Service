@@ -44,7 +44,9 @@ func openTestDB(t *testing.T) testDB {
 func (db testDB) addSite(t *testing.T) visits.Site {
 	t.Helper()
 	site := visits.Site{ID: "test-" + strings.ToLower(rand.Text()), Origin: "https://example.com", WindowMinutes: 60}
-	if err := db.owner.AddOwnSite(t.Context(), site.ID, site.Origin, visits.Settings{RefreshSeconds: 30, WindowMinutes: 60}); err != nil {
+	// Plain SQL also works on the older tables that the migration tests start from.
+	if _, err := db.owner.pool.Exec(t.Context(), `
+		INSERT INTO sites (site_id, origin, state, refresh_seconds, window_minutes) VALUES ($1, $2, 'active', 30, 60)`, site.ID, site.Origin); err != nil {
 		t.Fatalf("add site: %v", err)
 	}
 	t.Cleanup(func() {
@@ -398,6 +400,11 @@ func TestAPIAccountRights(t *testing.T) {
 		`UPDATE sites SET starting_views = 5 WHERE site_id = '` + site.ID + `'`,
 		`UPDATE sites SET starting_uniques = 0 WHERE site_id = '` + site.ID + `'`,
 		`DELETE FROM sites WHERE site_id = '` + site.ID + `'`,
+		`UPDATE sites SET own_site = true WHERE site_id = '` + site.ID + `'`,
+		`UPDATE sites SET verify_code_hash = NULL, verify_code_created_at = NULL WHERE site_id = '` + site.ID + `'`,
+		`INSERT INTO site_keys (key_hash, site_id) VALUES ('hack', '` + site.ID + `')`,
+		`UPDATE site_keys SET cancelled_at = NULL`,
+		`DELETE FROM site_keys`,
 	} {
 		_, err := db.api.pool.Exec(t.Context(), sql)
 		var pgErr *pgconn.PgError

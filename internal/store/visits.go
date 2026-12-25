@@ -171,10 +171,22 @@ func (s *Store) VerifiedSites(ctx context.Context) ([]visits.Site, error) {
 
 // AddOwnSite creates an active site for the operator, whose sites need no ownership check.
 func (s *Store) AddOwnSite(ctx context.Context, id, origin string, settings visits.Settings) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO sites (site_id, origin, state, refresh_seconds, window_minutes, analytics_public)
-		VALUES ($1, $2, 'active', $3, $4, $5)`,
+	return s.addSite(ctx, `
+		INSERT INTO sites (site_id, origin, refresh_seconds, window_minutes, analytics_public, state, own_site)
+		VALUES ($1, $2, $3, $4, $5, 'active', true)`,
 		id, origin, settings.RefreshSeconds, settings.WindowMinutes, settings.AnalyticsPublic)
+}
+
+// AddPendingSite creates a site that counts nothing until its owner has published the code.
+func (s *Store) AddPendingSite(ctx context.Context, id, origin string, settings visits.Settings, codeHash []byte) error {
+	return s.addSite(ctx, `
+		INSERT INTO sites (site_id, origin, refresh_seconds, window_minutes, analytics_public, state, verify_code_hash, verify_code_created_at)
+		VALUES ($1, $2, $3, $4, $5, 'pending', $6, now())`,
+		id, origin, settings.RefreshSeconds, settings.WindowMinutes, settings.AnalyticsPublic, codeHash)
+}
+
+func (s *Store) addSite(ctx context.Context, insert string, args ...any) error {
+	_, err := s.pool.Exec(ctx, insert, args...)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
 		return ErrSiteExists

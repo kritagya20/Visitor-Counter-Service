@@ -21,7 +21,9 @@ const usage = `Manage the sites that the service counts. Needs ADMIN_DATABASE_UR
 
 Commands:
   add-own-site          Add a site that you own, without an ownership check
+  add-site              Add someone else's site; it counts nothing until its owner is verified
   check-traffic         Fail if a site had unusual traffic yesterday
+  new-code              Make a new verification code for a site, instead of the old one
   pause-site            Stop counting visits to a site; its totals stay readable
   resume-site           Count visits to a paused site again
   set-site              Change some of a site's settings
@@ -59,8 +61,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "add-own-site":
 		return addOwnSite(ctx, args[1:], out)
+	case "add-site":
+		return addSite(ctx, args[1:], out)
 	case "check-traffic":
 		return checkTraffic(ctx, args[1:], out)
+	case "new-code":
+		return newCode(ctx, args[1:], out)
 	case "pause-site":
 		return changeState(ctx, args, out, (*store.Store).PauseSite, "Paused %s. Its totals stay readable.\n")
 	case "resume-site":
@@ -75,33 +81,38 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 // addOwnSite checks the options and creates an active site.
 func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("add-own-site", flag.ContinueOnError)
-	flags.SetOutput(out)
-	id := flags.String("id", "", "site ID: lower-case letters, digits and dashes")
-	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
-	settings := visits.DefaultSettings
-	addSettings(flags, &settings, " (default 30)", " (default 60)")
-	if err := parseOptions(flags, args, id); err != nil {
-		return err
-	}
-	origin, err := visits.ParseOrigin(*rawOrigin)
+	id, origin, settings, err := parseNewSite("add-own-site", args, out)
 	if err != nil {
 		return err
 	}
-	if err := settings.Check(); err != nil {
-		return err
-	}
-
 	db, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := db.AddOwnSite(ctx, *id, origin, settings); err != nil {
+	if err := db.AddOwnSite(ctx, id, origin, settings); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
+	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", id, origin)
 	return nil
+}
+
+// parseNewSite reads and checks the options that every new site needs.
+func parseNewSite(command string, args []string, out io.Writer) (id, origin string, settings visits.Settings, err error) {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(out)
+	flags.StringVar(&id, "id", "", "site ID: lower-case letters, digits and dashes")
+	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
+	settings = visits.DefaultSettings
+	addSettings(flags, &settings, " (default 30)", " (default 60)")
+	if err := parseOptions(flags, args, &id); err != nil {
+		return "", "", settings, err
+	}
+	origin, err = visits.ParseOrigin(*rawOrigin)
+	if err != nil {
+		return "", "", settings, err
+	}
+	return id, origin, settings, settings.Check()
 }
 
 // addSettings defines the options for a site's settings. The notes tell what happens when one is left out.

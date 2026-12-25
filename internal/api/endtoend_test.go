@@ -399,6 +399,10 @@ func TestAddressesAreNeverStored(t *testing.T) {
 	s.post(t, sites[0], "2001:db8:1:2::1", "SecretBrowser", nil).totals(t)
 	s.post(t, sites[0], "not-an-address-203.0.113.7", "SecretBrowser", nil)
 
+	if _, err := s.owner.Exec(t.Context(), `INSERT INTO site_keys (key_hash, site_id) VALUES (sha256(convert_to($1, 'UTF8')), $1)`, sites[0].id); err != nil {
+		t.Fatal(err)
+	}
+
 	// Every column of every table that the site has rows in, as text. The limits do not name their site.
 	rows, err := s.owner.Query(t.Context(), `
 		SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'site_id'`)
