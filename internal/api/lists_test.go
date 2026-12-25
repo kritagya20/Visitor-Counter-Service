@@ -133,6 +133,7 @@ func TestCountryHeader(t *testing.T) {
 	}{
 		{[]string{"IN"}, "IN"}, {nil, "unknown"}, {[]string{""}, "unknown"}, {[]string{"in"}, "unknown"}, {[]string{"IND"}, "unknown"},
 		{[]string{"I1"}, "unknown"}, {[]string{"IN\n"}, "unknown"}, {[]string{"IN", "DE"}, "unknown"}, {[]string{"IN, DE"}, "unknown"},
+		{[]string{"XX"}, "unknown"},
 	} {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header["X-Vercel-Ip-Country"] = tt.values

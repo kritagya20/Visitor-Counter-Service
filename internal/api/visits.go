@@ -23,6 +23,9 @@ const ipHeader = "X-Vercel-Forwarded-For"
 // countryHeader is also set by Vercel, from the visitor's address.
 const countryHeader = "X-Vercel-IP-Country"
 
+// noCountry is the code that address databases use when they know no country.
+const noCountry = "XX"
+
 var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // totalsResponse is the body sent with a site's totals.
@@ -133,7 +136,7 @@ func parseVisit(body []byte) (referrer *string, err error) {
 // country reads the visitor's country, and refuses to guess when the host did not send exactly one.
 func country(r *http.Request) string {
 	values := r.Header.Values(countryHeader)
-	if len(values) != 1 || !countryPattern.MatchString(values[0]) {
+	if len(values) != 1 || !countryPattern.MatchString(values[0]) || values[0] == noCountry {
 		return visits.Unknown
 	}
 	return values[0]
