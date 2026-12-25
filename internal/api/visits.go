@@ -83,7 +83,7 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	totals, err := h.db.RecordVisit(r.Context(), site, visits.VisitorHash(h.hashKey, site.ID, ip, r.UserAgent()))
+	totals, err := h.db.RecordVisit(r.Context(), site, visits.NewVisitor(h.hashKey, site.ID, ip, r.UserAgent()))
 	if err != nil {
 		fail(w, r, err)
 		return

@@ -14,3 +14,12 @@ var (
 	VisitsPerMinute = Limit{Name: "visits_minute", Max: 30, Period: time.Minute}
 	ReadsPerMinute  = Limit{Name: "reads_minute", Max: 60, Period: time.Minute}
 )
+
+// MaxViewsPerDay caps what one address adds to one site on a day in India.
+const MaxViewsPerDay = 500
+
+// NewVisitorsPerWindow caps the unique visitors that one address adds to one site. Without it, a script could
+// look like many people by changing its browser name.
+func NewVisitorsPerWindow(windowMinutes int) Limit {
+	return Limit{Name: "uniques_window", Max: 20, Period: time.Duration(windowMinutes) * time.Minute}
+}

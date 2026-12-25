@@ -21,6 +21,17 @@ func NetworkAddress(ip netip.Addr) string {
 	return block.String()
 }
 
+// Visitor is all that the service keeps of a person: hashes that hold for one site.
+type Visitor struct {
+	Hash        []byte // the address and browser together
+	NetworkHash []byte // the address alone, for the caps
+}
+
+// NewVisitor hashes a person's address and browser for one site.
+func NewVisitor(key []byte, siteID string, ip netip.Addr, userAgent string) Visitor {
+	return Visitor{Hash: VisitorHash(key, siteID, ip, userAgent), NetworkHash: NetworkHash(key, siteID, ip)}
+}
+
 // NetworkHash identifies a network address without revealing it. Limits that cover all sites use an empty site ID.
 func NetworkHash(key []byte, siteID string, ip netip.Addr) []byte {
 	mac := hmac.New(sha256.New, key)

@@ -140,7 +140,7 @@ type slowDB struct {
 	limit           time.Duration
 }
 
-func (s *slowDB) RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (store.Totals, error) {
+func (s *slowDB) RecordVisit(ctx context.Context, site visits.Site, visitor visits.Visitor) (store.Totals, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		s.limit = time.Until(deadline)
 	}
@@ -149,7 +149,7 @@ func (s *slowDB) RecordVisit(ctx context.Context, site visits.Site, visitorHash 
 	if ctx.Err() != nil {
 		return store.Totals{}, ctx.Err()
 	}
-	return s.fakeDB.RecordVisit(ctx, site, visitorHash)
+	return s.fakeDB.RecordVisit(ctx, site, visitor)
 }
 
 func TestVisitCountsWhenVisitorLeaves(t *testing.T) {

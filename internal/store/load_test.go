@@ -63,7 +63,7 @@ func TestCountsAgreeWhenConnectionsBreakUnderLoad(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range visitors {
 		wg.Go(func() {
-			if _, err := db.api.RecordVisit(t.Context(), site, []byte(fmt.Sprint("visitor ", i))); err != nil {
+			if _, err := db.api.RecordVisit(t.Context(), site, named(site, fmt.Sprint("visitor ", i))); err != nil {
 				failed.Add(1)
 			} else {
 				saved.Add(1)

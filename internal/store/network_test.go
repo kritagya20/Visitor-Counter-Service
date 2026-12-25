@@ -128,7 +128,7 @@ func TestVisitsWorkSoonAfterConnectionsHung(t *testing.T) {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
-			if _, err := s.RecordVisit(ctx, site, []byte("ann")); err == nil {
+			if _, err := s.RecordVisit(ctx, site, named(site, "ann")); err == nil {
 				t.Error("a visit succeeded without a connection")
 			}
 		})
@@ -138,7 +138,7 @@ func TestVisitsWorkSoonAfterConnectionsHung(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)
 	defer cancel()
-	if _, err := s.RecordVisit(ctx, site, []byte("ann")); err != nil {
+	if _, err := s.RecordVisit(ctx, site, named(site, "ann")); err != nil {
 		t.Fatalf("first visit after the fault: %v", err)
 	}
 	db.wantCounts(t, site, 1, 1)
@@ -169,7 +169,7 @@ func TestVisitReplacesSilentlyDeadConnections(t *testing.T) {
 	for visit := range 2 {
 		began := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), visitTimeout)
-		_, err := s.RecordVisit(ctx, site, []byte("ann"))
+		_, err := s.RecordVisit(ctx, site, named(site, "ann"))
 		cancel()
 		if err != nil {
 			t.Fatalf("visit %d after the connections died: %v", visit+1, err)
@@ -238,7 +238,7 @@ func TestFirstRequestsWorkAfterDatabaseEndedConnections(t *testing.T) {
 		"health check": func() error { return db.api.Ping(t.Context()) },
 		"site list":    func() error { _, err := db.api.VerifiedSites(t.Context()); return err },
 		"totals":       func() error { _, err := db.api.SiteTotals(t.Context(), site.ID); return err },
-		"visit":        func() error { _, err := db.api.RecordVisit(t.Context(), site, []byte("ann")); return err },
+		"visit":        func() error { _, err := db.api.RecordVisit(t.Context(), site, named(site, "ann")); return err },
 	}
 	const together = 2 * maxConns
 	for kind, request := range requests {

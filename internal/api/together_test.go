@@ -155,19 +155,23 @@ func TestStateChangesWhileSiteIsCached(t *testing.T) {
 	if _, err := s.owner.Exec(t.Context(), `DELETE FROM sites WHERE site_id = $1`, sites[2].id); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []int{200, 404, 404} {
-		for range 2 {
-			visit := s.post(t, sites[i], "203.0.113.8", "Firefox", nil)
+	frozen := totalsResponse{sites[0].id, 1001, 201, 45, 90}
+	for range 2 {
+		if got := s.post(t, sites[0], "203.0.113.8", "Firefox", nil).totals(t); got != frozen {
+			t.Errorf("visit to the paused site = %+v, want %+v", got, frozen)
+		}
+		if got := s.read(t, sites[0]).totals(t); got != frozen {
+			t.Errorf("summary of the paused site = %+v, want %+v", got, frozen)
+		}
+		for _, site := range sites[1:] {
+			visit := s.post(t, site, "203.0.113.8", "Firefox", nil)
 			if visit.status != 404 || strings.TrimSpace(visit.body) != `{"error":"unknown_site"}` {
-				t.Errorf("site %d: visit = %d %s, want 404", i, visit.status, visit.body)
+				t.Errorf("site %s: visit = %d %s, want 404", site.id, visit.status, visit.body)
 			}
-			if got := s.read(t, sites[i]); got.status != want {
-				t.Errorf("site %d: summary = %d %s, want %d", i, got.status, got.body, want)
+			if got := s.read(t, site); got.status != 404 {
+				t.Errorf("site %s: summary = %d %s, want 404", site.id, got.status, got.body)
 			}
 		}
-	}
-	if got, want := s.read(t, sites[0]).totals(t), (totalsResponse{sites[0].id, 1001, 201, 45, 90}); got != want {
-		t.Errorf("paused site = %+v, want its totals frozen at %+v", got, want)
 	}
 	s.wantCounts(t, sites[0], 1, 1)
 	s.wantCounts(t, sites[1], 1, 1)

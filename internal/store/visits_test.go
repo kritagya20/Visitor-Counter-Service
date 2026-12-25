@@ -53,9 +53,14 @@ func (db testDB) addSite(t *testing.T) visits.Site {
 	return site
 }
 
+// named returns a visitor with an address of their own, so the caps matter only where a test wants them.
+func named(site visits.Site, name string) visits.Visitor {
+	return visits.Visitor{Hash: []byte(name), NetworkHash: []byte(site.ID + " " + name)}
+}
+
 func (db testDB) visit(t *testing.T, site visits.Site, visitor string) Totals {
 	t.Helper()
-	totals, err := db.api.RecordVisit(t.Context(), site, []byte(visitor))
+	totals, err := db.api.RecordVisit(t.Context(), site, named(site, visitor))
 	if err != nil {
 		t.Fatalf("record visit: %v", err)
 	}
@@ -105,7 +110,7 @@ func (db testDB) visitTogether(t *testing.T, site visits.Site, count int, visito
 	for i := range count {
 		wg.Go(func() {
 			<-start
-			if _, err := db.api.RecordVisit(t.Context(), site, []byte(visitor(i))); err != nil {
+			if _, err := db.api.RecordVisit(t.Context(), site, named(site, visitor(i))); err != nil {
 				t.Errorf("visit %d: %v", i, err)
 			}
 		})
@@ -215,13 +220,13 @@ func TestInactiveSiteCountsNothing(t *testing.T) {
 	if _, err := db.owner.pool.Exec(t.Context(), `UPDATE sites SET state = 'pending' WHERE site_id = $1`, site.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.api.RecordVisit(t.Context(), site, []byte("ann")); !errors.Is(err, visits.ErrUnknownSite) {
+	if _, err := db.api.RecordVisit(t.Context(), site, named(site, "ann")); !errors.Is(err, visits.ErrUnknownSite) {
 		t.Errorf("pending site: error = %v, want %v", err, visits.ErrUnknownSite)
 	}
 	db.wantCounts(t, site, 0, 0)
 
 	missing := visits.Site{ID: "test-missing", WindowMinutes: 60}
-	if _, err := db.api.RecordVisit(t.Context(), missing, []byte("ann")); !errors.Is(err, visits.ErrUnknownSite) {
+	if _, err := db.api.RecordVisit(t.Context(), missing, named(missing, "ann")); !errors.Is(err, visits.ErrUnknownSite) {
 		t.Errorf("missing site: error = %v, want %v", err, visits.ErrUnknownSite)
 	}
 }

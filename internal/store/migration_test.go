@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -90,6 +91,7 @@ func TestStartingCountsMigrationKeepsCounts(t *testing.T) {
 	}
 
 	db.mustMigrate(t, startingCounts, "up")
+	db.mustMigrate(t, limitTraffic, "up") // visits need it
 	if got, want := db.visit(t, site, "ann"), (Totals{8, 4, 30, 60}); got != want {
 		t.Errorf("first visit after the migration = %+v, want %+v", got, want)
 	}
@@ -101,7 +103,7 @@ func TestStartingCountsMigrationKeepsCounts(t *testing.T) {
 	// The API keeps its connections and prepared statements while the columns go and come back.
 	db.mustMigrate(t, startingCounts, "down")
 	db.wantCounts(t, site, 9, 4)
-	if _, err := db.api.RecordVisit(t.Context(), site, []byte("bob")); err == nil {
+	if _, err := db.api.RecordVisit(t.Context(), site, named(site, "bob")); err == nil {
 		t.Error("a visit succeeded without the columns it needs")
 	}
 	db.wantCounts(t, site, 9, 4)
@@ -130,7 +132,7 @@ func TestStartingCountsMigrationLetsVisitsContinue(t *testing.T) {
 			UPDATE sites SET total_views = total_views + 1 WHERE site_id = $1 RETURNING total_views`, site.ID).Scan(new(int64))
 	}
 	currentVisit := func(db testDB, site visits.Site) error {
-		_, err := db.api.RecordVisit(context.Background(), site, []byte(rand.Text()))
+		_, err := db.api.RecordVisit(context.Background(), site, named(site, rand.Text()))
 		return err
 	}
 	for _, tt := range []struct {
@@ -146,6 +148,7 @@ func TestStartingCountsMigrationLetsVisitsContinue(t *testing.T) {
 			db.mustMigrate(t, countVisits, "up")
 			if tt.direction == "down" {
 				db.mustMigrate(t, startingCounts, "up")
+				db.mustMigrate(t, limitTraffic, "up") // visits need it
 			}
 			site := db.addSite(t)
 			reader, err := db.owner.pool.Begin(t.Context())
@@ -197,8 +200,8 @@ func TestStartingCountsMigrationLetsVisitsContinue(t *testing.T) {
 	}
 }
 
-// earlierVisit counts a visit the way the code did before traffic limits, and stops before the commit.
-func earlierVisit(ctx context.Context, tx pgx.Tx, siteID, visitor string) error {
+// visitBeforeLimits counts a visit the way the code did before traffic limits, and stops before the commit.
+func visitBeforeLimits(ctx context.Context, tx pgx.Tx, siteID, visitor string) error {
 	claim, err := tx.Exec(ctx, `
 		INSERT INTO visitor_windows (site_id, visitor_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => 60))
 		ON CONFLICT (site_id, visitor_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at WHERE visitor_windows.expires_at <= now()`,
@@ -235,7 +238,7 @@ func TestLimitsMigrationDoesNotWaitForVisits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = visit.Rollback(context.Background()) }()
-	if err := earlierVisit(t.Context(), visit, site.ID, "ann"); err != nil {
+	if err := visitBeforeLimits(t.Context(), visit, site.ID, "ann"); err != nil {
 		t.Fatal(err)
 	}
 	for _, direction := range []string{"up", "down", "up"} {
@@ -252,6 +255,33 @@ func TestLimitsMigrationDoesNotWaitForVisits(t *testing.T) {
 	if allowed, err := db.api.UseUnit(t.Context(), visits.VisitsPerMinute, []byte("address")); !allowed || err != nil {
 		t.Errorf("the API's account cannot use the new table: %v, %v", allowed, err)
 	}
+}
+
+// During a release, both versions of the code count visits to the same site.
+func TestEarlierAndCurrentCodeCountTogether(t *testing.T) {
+	db := openEmptySchema(t)
+	for _, file := range []string{countVisits, startingCounts, limitTraffic} {
+		db.mustMigrate(t, file, "up")
+	}
+	site := db.addSite(t)
+	var wg sync.WaitGroup
+	for i := range 50 {
+		visitor := fmt.Sprint("visitor ", i%25)
+		wg.Go(func() {
+			if err := pgx.BeginFunc(t.Context(), db.api.pool, func(tx pgx.Tx) error {
+				return visitBeforeLimits(t.Context(), tx, site.ID, visitor)
+			}); err != nil {
+				t.Errorf("earlier code: %v", err)
+			}
+		})
+		wg.Go(func() {
+			if _, err := db.api.RecordVisit(t.Context(), site, named(site, visitor)); err != nil {
+				t.Errorf("current code: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	db.wantCounts(t, site, 100, 25)
 }
 
 // Requests queue behind a change that waits for the table, and give up after 3 seconds.

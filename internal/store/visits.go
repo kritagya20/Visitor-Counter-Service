@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -30,8 +31,11 @@ ON CONFLICT (site_id, visitor_hash) DO UPDATE
   SET expires_at = EXCLUDED.expires_at
   WHERE visitor_windows.expires_at <= now()`
 
-// removeExpired clears a small batch and skips rows that another visit is using.
-const removeExpired = `
+// giveUpWindow removes the window that this visit has just claimed.
+const giveUpWindow = `DELETE FROM visitor_windows WHERE site_id = $1 AND visitor_hash = $2`
+
+// removeExpiredWindows clears a small batch and skips rows that another visit is using.
+const removeExpiredWindows = `
 DELETE FROM visitor_windows
 WHERE (site_id, visitor_hash) IN (
   SELECT site_id, visitor_hash FROM visitor_windows
@@ -40,10 +44,10 @@ WHERE (site_id, visitor_hash) IN (
   LIMIT 100
   FOR UPDATE SKIP LOCKED)`
 
-// addToDay counts the visit on today's date in India.
+// addToDay counts the visit on the day whose views it used.
 const addToDay = `
 INSERT INTO daily_totals (site_id, day, total_views, unique_visitors)
-VALUES ($1, (now() AT TIME ZONE 'Asia/Kolkata')::date, 1, $2)
+VALUES ($1, $2, 1, $3)
 ON CONFLICT (site_id, day) DO UPDATE
   SET total_views = daily_totals.total_views + 1,
       unique_visitors = daily_totals.unique_visitors + EXCLUDED.unique_visitors`
@@ -75,41 +79,81 @@ func (s *Store) SiteTotals(ctx context.Context, siteID string) (Totals, error) {
 	return totals, nil
 }
 
-// RecordVisit adds one view, and one unique visitor if a new counting window started.
-func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitorHash []byte) (Totals, error) {
-	var totals Totals
-	// Everything commits together, so a failure can never leave the numbers disagreeing.
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		claim, err := tx.Exec(ctx, claimWindow, site.ID, visitorHash, site.WindowMinutes)
-		if isForeignKeyError(err) {
-			return visits.ErrUnknownSite
-		}
-		if err != nil {
-			return fmt.Errorf("claim window: %w", err)
-		}
-		newUnique := claim.RowsAffected()
+// errNotCounted ends a visit's transaction without saving anything.
+var errNotCounted = errors.New("visit not counted")
 
-		if _, err := tx.Exec(ctx, removeExpired); err != nil {
-			return fmt.Errorf("remove expired windows: %w", err)
-		}
-		if _, err := tx.Exec(ctx, addToDay, site.ID, newUnique); err != nil {
-			return fmt.Errorf("add to day: %w", err)
-		}
-		// Last, because every visit to a site waits for this row.
-		err = tx.QueryRow(ctx, addToSite, site.ID, newUnique).
-			Scan(&totals.TotalViews, &totals.UniqueVisitors, &totals.RefreshSeconds, &totals.WindowMinutes)
+// RecordVisit adds one view, and one unique visitor if a new counting window started. A visit over the daily
+// cap, or to a site that was paused, changes nothing and returns the current totals.
+func (s *Store) RecordVisit(ctx context.Context, site visits.Site, visitor visits.Visitor) (Totals, error) {
+	var totals Totals
+	// Everything commits together, so a failure can never leave the numbers disagreeing. Every visit locks
+	// its rows in the same order, so no two can each wait for the other.
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var day time.Time
+		err := tx.QueryRow(ctx, useView, visitor.NetworkHash, "views_day", visits.MaxViewsPerDay).Scan(&day)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return visits.ErrUnknownSite
+			return errNotCounted
 		}
 		if err != nil {
-			return fmt.Errorf("add to site: %w", err)
+			return fmt.Errorf("use views_day: %w", err)
+		}
+		newUnique, err := countVisitor(ctx, tx, site, visitor)
+		if err != nil {
+			return err
+		}
+
+		// All visits to a site wait for its day and its row. Sending the rest together keeps that wait short.
+		var batch pgx.Batch
+		batch.Queue(addToDay, site.ID, day, newUnique)
+		batch.Queue(addToSite, site.ID, newUnique).QueryRow(func(row pgx.Row) error {
+			err := row.Scan(&totals.TotalViews, &totals.UniqueVisitors, &totals.RefreshSeconds, &totals.WindowMinutes)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotCounted
+			}
+			return err
+		})
+		// Last, because it locks rows of other addresses, whose requests must not wait for this site.
+		batch.Queue(removeExpiredWindows)
+		batch.Queue(removeExpiredLimits)
+		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+			return fmt.Errorf("add to totals: %w", err)
 		}
 		return nil
 	})
+	if errors.Is(err, errNotCounted) {
+		// Not inside the transaction: a visit that needs two connections could wait for itself.
+		return s.SiteTotals(ctx, site.ID)
+	}
 	if err != nil {
 		return Totals{}, fmt.Errorf("record visit: %w", err)
 	}
 	return totals, nil
+}
+
+// countVisitor returns 1 if the visitor is new in this counting window and the address may still add one.
+func countVisitor(ctx context.Context, tx pgx.Tx, site visits.Site, visitor visits.Visitor) (int64, error) {
+	claim, err := tx.Exec(ctx, claimWindow, site.ID, visitor.Hash, site.WindowMinutes)
+	if isForeignKeyError(err) {
+		return 0, visits.ErrUnknownSite
+	}
+	if err != nil {
+		return 0, fmt.Errorf("claim window: %w", err)
+	}
+	if claim.RowsAffected() == 0 {
+		return 0, nil
+	}
+	allowed, err := useUnitOn(ctx, tx, visits.NewVisitorsPerWindow(site.WindowMinutes), visitor.NetworkHash)
+	if err != nil {
+		return 0, err
+	}
+	if allowed {
+		return 1, nil
+	}
+	// A window starts only when a visitor is counted, so this one can still count as soon as there is room.
+	if _, err := tx.Exec(ctx, giveUpWindow, site.ID, visitor.Hash); err != nil {
+		return 0, fmt.Errorf("give up window: %w", err)
+	}
+	return 0, nil
 }
 
 // VerifiedSites lists the sites whose totals anyone may read. Only those that are not paused accept visits.

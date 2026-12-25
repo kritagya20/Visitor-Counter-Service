@@ -37,8 +37,8 @@ func (f *fakeDB) SiteTotals(context.Context, string) (store.Totals, error) {
 	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.totalsErr
 }
 
-func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitorHash []byte) (store.Totals, error) {
-	f.visitors = append(f.visitors, visitorHash)
+func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitor visits.Visitor) (store.Totals, error) {
+	f.visitors = append(f.visitors, visitor.Hash)
 	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.recordErr
 }
 

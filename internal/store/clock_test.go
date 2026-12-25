@@ -16,6 +16,13 @@ import (
 // clockDB is a private copy of the tables whose now() is set by the test.
 type clockDB struct {
 	testDB
+	options string // of a connection with the API's rights
+}
+
+// openMore adds another pool, as another serverless instance would.
+func (db clockDB) openMore(t *testing.T) *Store {
+	t.Helper()
+	return openWith(t, db.options)
 }
 
 // openClockDB puts its own now() ahead of the built-in one, so the real SQL runs at an exact moment.
@@ -43,10 +50,8 @@ func openClockDB(t *testing.T) clockDB {
 		}
 	}
 	path := "-c%20search_path%3D" + schema + "%2Cpg_catalog%20-c%20timezone%3DAmerica%2FLos_Angeles"
-	return clockDB{testDB{
-		owner: openWith(t, path),
-		api:   openWith(t, path+"%20-c%20role%3Dcounter_api"),
-	}}
+	options := path + "%20-c%20role%3Dcounter_api"
+	return clockDB{testDB{owner: openWith(t, path), api: openWith(t, options)}, options}
 }
 
 // openWith connects to the test database with extra session options.
@@ -204,7 +209,7 @@ func TestFailureHalfwayCountsNothing(t *testing.T) {
 			defer cancel()
 			failed := make(chan error, 1)
 			go func() {
-				_, err := db.api.RecordVisit(ctx, site, []byte("ann"))
+				_, err := db.api.RecordVisit(ctx, site, named(site, "ann"))
 				failed <- err
 			}()
 			if fail != nil {
@@ -225,6 +230,9 @@ func TestFailureHalfwayCountsNothing(t *testing.T) {
 			db.wantCounts(t, site, 0, 0)
 			if left := db.owner.count(t, `SELECT count(*) FROM visitor_windows WHERE site_id = $1`, site.ID); left != 0 {
 				t.Errorf("%d windows left by the failed visit", left)
+			}
+			if left := db.owner.count(t, `SELECT count(*) FROM traffic_limits WHERE address_hash = $1`, named(site, "ann").NetworkHash); left != 0 {
+				t.Errorf("the failed visit used up %d limits", left)
 			}
 			// The retry must still count as a new visitor.
 			if got := db.visit(t, site, "ann"); got.TotalViews != 1 || got.UniqueVisitors != 1 {

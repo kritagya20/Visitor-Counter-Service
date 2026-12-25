@@ -70,7 +70,7 @@ func openLosingCommits(t *testing.T) *Store {
 func TestVisitIsNotRepeatedWhenCommitAnswerIsLost(t *testing.T) {
 	db := openTestDB(t)
 	site := db.addSite(t)
-	if _, err := openLosingCommits(t).RecordVisit(t.Context(), site, []byte("ann")); err == nil {
+	if _, err := openLosingCommits(t).RecordVisit(t.Context(), site, named(site, "ann")); err == nil {
 		t.Error("the visit was reported as saved, but its answer was lost")
 	}
 	db.wantCounts(t, site, 1, 1)
