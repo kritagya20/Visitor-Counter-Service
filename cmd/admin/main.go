@@ -66,14 +66,8 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 	flags.IntVar(&settings.RefreshSeconds, "refresh", 30, "refresh interval in seconds: 0 for off, or 15 to 300")
 	flags.IntVar(&settings.WindowMinutes, "window", 60, "counting window in minutes: 15 to 1440")
 	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics")
-	if err := flags.Parse(args); err != nil {
+	if err := parseOptions(flags, args, id); err != nil {
 		return err
-	}
-	if flags.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
-	}
-	if !visits.ValidSiteID(*id) {
-		return fmt.Errorf("-id %q must be 1 to 63 lower-case letters, digits or dashes, and not start with a dash", *id)
 	}
 	origin, err := visits.ParseOrigin(*rawOrigin)
 	if err != nil {
@@ -83,11 +77,7 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	databaseURL, err := config.LoadAdminDatabaseURL()
-	if err != nil {
-		return err
-	}
-	db, err := store.Open(ctx, databaseURL)
+	db, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
@@ -97,4 +87,27 @@ func addOwnSite(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Added %s for %s. It starts counting within a minute.\n", *id, origin)
 	return nil
+}
+
+// parseOptions reads a command's options and checks the site ID, which every command needs.
+func parseOptions(flags *flag.FlagSet, args []string, id *string) error {
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if !visits.ValidSiteID(*id) {
+		return fmt.Errorf("-id %q must be 1 to 63 lower-case letters, digits or dashes, and not start with a dash", *id)
+	}
+	return nil
+}
+
+// openDatabase uses the operator's account, which may change sites.
+func openDatabase(ctx context.Context) (*store.Store, error) {
+	databaseURL, err := config.LoadAdminDatabaseURL()
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(ctx, databaseURL)
 }
