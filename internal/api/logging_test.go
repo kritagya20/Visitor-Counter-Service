@@ -62,6 +62,7 @@ func TestEveryRequestLogsOneLine(t *testing.T) {
 		{"over the limit", "POST", "/v1/sites/portfolio/visits", nil, visit, 429, true},
 		{"refused", "POST", "/v1/sites/portfolio/visits?private=1", nil, visit, 400, false},
 		{"unknown path", "GET", "/private", nil, "", 404, false},
+		{"analytics", "GET", "/v1/sites/portfolio/stats", nil, "GET /v1/sites/{siteId}/stats", 401, false},
 		{"wrong method", "GET", "/v1/sites/private/visits", nil, "", 405, false},
 		{"untidy path", "GET", "/private/../health", nil, "GET /health", 307, false},
 		{"database down", "GET", "/health", errors.New("down"), "GET /health", 503, false},

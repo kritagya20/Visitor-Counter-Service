@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -31,6 +32,27 @@ func TestHostToCheck(t *testing.T) {
 	} {
 		if got, err := HostToCheck(origin); got != want || (err == nil) != (want != "") {
 			t.Errorf("HostToCheck(%q) = %q, %v, want %q", origin, got, err, want)
+		}
+	}
+}
+
+func TestKeyHash(t *testing.T) {
+	key := "vck_" + strings.Repeat("aZ9_-", 9)[:43]
+	for _, headers := range [][]string{{"Bearer " + key}, {"bearer " + key}, {"BEARER " + key}} {
+		if !bytes.Equal(KeyHash(headers), Hash(key)) {
+			t.Errorf("KeyHash(%q) is not the hash of the key", headers)
+		}
+	}
+	if key := NewKey(); !bytes.Equal(KeyHash([]string{"Bearer " + key}), Hash(key)) {
+		t.Errorf("a new key %q was not accepted", key)
+	}
+	for _, headers := range [][]string{
+		nil, {""}, {key}, {"Bearer"}, {"Bearer "}, {"Basic " + key}, {"Bearer  " + key}, {" Bearer " + key}, {"Bearer " + key + " "},
+		{"Bearer " + key + "a"}, {"Bearer " + key[:46]}, {"Bearer " + strings.ToUpper(key)}, {"Bearer VCK_" + key[4:]}, {"Bearer " + key[:46] + "+"},
+		{"Bearer " + key + "\n"}, {"Bearer " + key + ", Bearer " + key}, {"Bearer " + key, "Bearer " + key},
+	} {
+		if KeyHash(headers) != nil {
+			t.Errorf("KeyHash(%q) accepted them", headers)
 		}
 	}
 }

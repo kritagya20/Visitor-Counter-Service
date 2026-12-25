@@ -13,6 +13,7 @@ func TestBadPathsAreRefused(t *testing.T) {
 	const (
 		visit   = "POST /v1/sites/{siteId}/visits"
 		summary = "GET /v1/sites/{siteId}/summary"
+		stats   = "GET /v1/sites/{siteId}/stats"
 		unknown = `{"error":"unknown_site"}`
 		encoded = `{"error":"bad_request"}`
 		noRoute = "404 page not found"
@@ -29,6 +30,10 @@ func TestBadPathsAreRefused(t *testing.T) {
 		{"GET", "/v1/sites/./summary", 404, unknown, summary},
 		{"GET", "/v1/sites/../summary", 404, unknown, summary},
 		{"GET", "/v1/sites//summary", 404, unknown, summary},
+		{"GET", "/v1/sites/./stats", 404, unknown, stats},
+		{"GET", "/v1/sites/../stats?from=2026-12-01&to=2026-12-02", 404, unknown, stats},
+		{"GET", "/v1/sites/portfoli%6F/stats", 400, encoded, stats},
+		{"GET", "/v1/sites/portfolio/stat%73", 400, encoded, stats},
 
 		{"POST", "/v1/sites/portfolio//visits", 404, noRoute, ""},
 		{"POST", "/v1//sites/portfolio/visits", 404, noRoute, ""},

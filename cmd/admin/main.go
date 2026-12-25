@@ -139,7 +139,7 @@ func parseNewSite(command string, args []string, out io.Writer) (id, origin stri
 func addSettings(flags *flag.FlagSet, settings *visits.Settings, refreshNote, windowNote string) {
 	flags.Func("refresh", "refresh interval in `seconds`: 0 for off, or 15 to 300"+refreshNote, decimal(&settings.RefreshSeconds))
 	flags.Func("window", "counting window in `minutes`: 15 to 1440"+windowNote, decimal(&settings.WindowMinutes))
-	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics, once the API offers them; =false stops that")
+	flags.BoolVar(&settings.AnalyticsPublic, "public-analytics", false, "let anyone read the site's analytics; =false stops that")
 }
 
 // setSite checks the options and changes only the settings that were given.
@@ -181,6 +181,9 @@ func setSite(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "%s now has: refresh %d seconds (0 is off), window %d minutes, public analytics %t. The API follows within a minute.\n",
 		*id, saved.RefreshSeconds, saved.WindowMinutes, saved.AnalyticsPublic)
+	if change.AnalyticsPublic != nil && !saved.AnalyticsPublic {
+		fmt.Fprintln(out, "The analytics now need a key. Answers that are already cached can be read for about 20 more seconds.")
+	}
 	return nil
 }
 

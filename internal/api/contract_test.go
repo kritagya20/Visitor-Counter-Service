@@ -17,9 +17,11 @@ import (
 
 // contract is the part of openapi.yaml that the tests compare with real answers.
 type contract struct {
-	summary, visits, health []string // status codes
-	errorCodes              []string
-	totalsFields            []string
+	stats, summary, visits, health []string // status codes
+	errorCodes                     []string
+	totalsFields                   []string
+	statsFields, dayFields         []string
+	namedFields                    []string
 }
 
 // readContract picks out lines by pattern, because the project has no YAML package.
@@ -45,15 +47,21 @@ func readContract(t *testing.T) contract {
 		slices.Sort(found)
 		return found
 	}
-	fields := matches(`(\w+)`, between("Totals:\n      type: object\n      required: [", "]"))
+	fields := func(schema string) []string {
+		return matches(`(\w+)`, between("\n    "+schema+":\n      type: object\n      required: [", "]"))
+	}
 	c := contract{
+		stats:        matches(`(?m)^ +"(\d{3})":`, between("/v1/sites/{siteId}/stats:", "\n  /v1/sites/{siteId}/summary:")),
 		summary:      matches(`(?m)^ +"(\d{3})":`, between("/v1/sites/{siteId}/summary:", "\n  /v1/sites/{siteId}/visits:")),
 		visits:       matches(`(?m)^ +"(\d{3})":`, between("/v1/sites/{siteId}/visits:", "\n  /health:")),
 		health:       matches(`(?m)^ +"(\d{3})":`, between("\n  /health:", "\ncomponents:")),
 		errorCodes:   matches(`(?m)^ +- (\w+) #`, text),
-		totalsFields: fields,
+		totalsFields: fields("Totals"),
+		statsFields:  fields("Stats"),
+		dayFields:    fields("Day"),
+		namedFields:  fields("NamedViews"),
 	}
-	if len(c.summary) == 0 || len(c.visits) == 0 || len(c.health) == 0 || len(c.errorCodes) == 0 || len(c.totalsFields) == 0 {
+	if len(c.stats) == 0 || len(c.statsFields) == 0 || len(c.dayFields) == 0 || len(c.namedFields) == 0 || len(c.summary) == 0 || len(c.visits) == 0 || len(c.health) == 0 || len(c.errorCodes) == 0 || len(c.totalsFields) == 0 {
 		t.Fatalf("openapi.yaml was not understood: %+v", c)
 	}
 	return c
@@ -116,8 +124,9 @@ func TestVisitAnswersMatchContract(t *testing.T) {
 	if len(statuses) != len(want.visits) {
 		t.Errorf("returned %v, want exactly %v", statuses, want.visits)
 	}
-	if len(codes) != len(want.errorCodes) {
-		t.Errorf("returned the error codes %v, want all of %v", codes, want.errorCodes)
+	// Visits need no key. Every other code can come from them.
+	if len(codes) != len(want.errorCodes)-1 || codes["unauthorized"] {
+		t.Errorf("returned the error codes %v, want all of %v except unauthorized", codes, want.errorCodes)
 	}
 }
 

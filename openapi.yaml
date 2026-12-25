@@ -6,6 +6,57 @@ info:
 servers:
   - url: https://visitor-counter-service.vercel.app
 paths:
+  /v1/sites/{siteId}/stats:
+    get:
+      operationId: readStats
+      summary: Read a site's analytics for a range of days
+      description: >
+        A private site needs its read key, which only a backend may send. For a public site, any website may
+        call this without a key. The days follow India time (UTC+05:30), and only finished days count: today and
+        later days have zeros. Without dates, the answer covers the 30 days that ended yesterday. Send both dates or
+        none, without encoded characters. One network address can make 5 requests a minute that the cache does
+        not answer. Requests with a wrong or missing key count too.
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+        - name: from
+          in: query
+          description: The first day. The range has at most 365 days, both ends included.
+          schema: { type: string, format: date, example: "2026-12-01" }
+        - name: to
+          in: query
+          description: The last day
+          schema: { type: string, format: date, example: "2026-12-22" }
+      security:
+        - {}
+        - readKey: []
+      responses:
+        "200":
+          description: The site's analytics
+          headers:
+            Cache-Control:
+              description: The shared cache keeps only a public site's answer
+              schema: { type: string, enum: ["public, max-age=0, s-maxage=15", "private, no-store"] }
+            Access-Control-Allow-Origin:
+              description: Only for a public site
+              schema: { type: string, const: "*" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401":
+          description: The site is private, and the request has no key or a wrong one
+          headers:
+            Cache-Control:
+              schema: { type: string, const: "private, no-store" }
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/sites/{siteId}/summary:
     get:
       operationId: readSummary
@@ -101,6 +152,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 components:
+  securitySchemes:
+    readKey:
+      type: http
+      scheme: bearer
+      description: The site's read key, which starts with vck_
   parameters:
     SiteId:
       name: siteId
@@ -142,6 +198,47 @@ components:
           type: integer
           description: How long before the same visitor counts as unique again.
           example: 60
+    Stats:
+      type: object
+      required: [siteId, from, to, daily, countries, devices, referrers]
+      description: Each list adds up to the views of the days.
+      properties:
+        siteId: { type: string, example: portfolio }
+        from: { type: string, format: date, example: "2026-12-21" }
+        to: { type: string, format: date, example: "2026-12-22" }
+        daily:
+          type: array
+          description: Every day of the range, in order. Days without visits have zeros.
+          items: { $ref: "#/components/schemas/Day" }
+        countries:
+          type: array
+          description: Two-letter codes, or unknown.
+          items: { $ref: "#/components/schemas/NamedViews" }
+        devices:
+          type: array
+          description: desktop, mobile, tablet or unknown.
+          items: { $ref: "#/components/schemas/NamedViews" }
+        referrers:
+          type: array
+          maxItems: 20
+          description: Domains, direct or unknown. At most 19 have a name, and the rest are other.
+          items: { $ref: "#/components/schemas/NamedViews" }
+    Day:
+      type: object
+      required: [date, totalViews, uniqueVisitors]
+      properties:
+        date: { type: string, format: date, example: "2026-12-21" }
+        totalViews: { type: integer, minimum: 0, example: 42 }
+        uniqueVisitors: { type: integer, minimum: 0, example: 15 }
+    NamedViews:
+      type: object
+      required: [name, totalViews]
+      properties:
+        name:
+          type: string
+          description: Names with fewer than 5 views in the range are put together as other.
+          example: linkedin.com
+        totalViews: { type: integer, minimum: 1, example: 30 }
     Error:
       type: object
       required: [error]
@@ -149,10 +246,11 @@ components:
         error:
           type: string
           enum:
-            - bad_request # 400: unknown URL parameter, encoded path or a body in another form
+            - bad_request # 400: unknown URL parameter, bad dates, encoded path or a body in another form
+            - unauthorized # 401: private analytics without the site's read key
             - origin_not_allowed # 403: not the site's registered origin
             - unknown_site # 404: no verified site has this ID
             - body_too_large # 413: body over 2 KB
-            - rate_limited # 429: over 30 visits or 60 reads in a minute from one network address
+            - rate_limited # 429: over 30 visits, 60 reads or 5 analytics requests in a minute from one network address
             - internal # 500: the service failed; the visit may not have been counted
             - paused # 503: the operator has paused the whole service, on every path

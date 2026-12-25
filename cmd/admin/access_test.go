@@ -360,3 +360,14 @@ func TestRemoveSite(t *testing.T) {
 		t.Errorf("again: printed %q, %v, want %v", &out, err, visits.ErrUnknownSite)
 	}
 }
+
+func TestGoingPrivateNamesTheDelay(t *testing.T) {
+	conn := openDatabaseForCommands(t)
+	id := newSiteID(t, conn)
+	runCommand(t, "add-own-site", "-id", id, "-origin", "https://example.com", "-public-analytics")
+	for option, want := range map[string]bool{"-refresh=60": false, "-public-analytics=true": false, "-public-analytics=false": true} {
+		if got := strings.Contains(runCommand(t, "set-site", "-id", id, option), "about 20 more seconds"); got != want {
+			t.Errorf("%s: the delay is named: %t, want %t", option, got, want)
+		}
+	}
+}

@@ -13,6 +13,7 @@ type Limit struct {
 var (
 	VisitsPerMinute = Limit{Name: "visits_minute", Max: 30, Period: time.Minute}
 	ReadsPerMinute  = Limit{Name: "reads_minute", Max: 60, Period: time.Minute}
+	StatsPerMinute  = Limit{Name: "stats_minute", Max: 5, Period: time.Minute}
 )
 
 // MaxViewsPerDay caps what one address adds to one site on a day in India.

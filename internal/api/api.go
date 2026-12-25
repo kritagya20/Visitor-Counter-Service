@@ -22,6 +22,8 @@ type Database interface {
 	VerifiedSites(ctx context.Context) ([]visits.Site, error)
 	SiteTotals(ctx context.Context, siteID string) (store.Totals, error)
 	UseUnit(ctx context.Context, limit visits.Limit, addressHash []byte) (allowed bool, err error)
+	ReadAccess(ctx context.Context, siteID string, keyHash []byte) (public, allowed bool, err error)
+	Stats(ctx context.Context, siteID string, from, to *time.Time) (store.Stats, error)
 	RecordVisit(ctx context.Context, site visits.Site, visitor visits.Visitor) (store.Totals, error)
 }
 
@@ -38,6 +40,7 @@ func New(db Database, hashKey []byte, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /v1/sites/{siteId}/summary", h.summary)
+	mux.HandleFunc("GET /v1/sites/{siteId}/stats", h.stats)
 	mux.HandleFunc("POST /v1/sites/{siteId}/visits", h.recordVisit)
 	return withTimeout(withoutCaching(withoutRedirects(withLogging(logger, mux))))
 }
@@ -100,9 +103,15 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	writeText(w, http.StatusOK, "public, max-age=0, s-maxage=15", "ok")
 }
 
-// isPlainURL reports whether a URL has no parameters and no encoded characters. No endpoint needs either yet.
+// isPlainURL reports whether a URL has no parameters and no encoded characters. Only the analytics take
+// parameters.
 func isPlainURL(r *http.Request) bool {
-	return r.URL.RawQuery == "" && !strings.Contains(r.URL.EscapedPath(), "%")
+	return r.URL.RawQuery == "" && isPlainPath(r)
+}
+
+// isPlainPath reports whether a path has no encoded characters, which no endpoint needs.
+func isPlainPath(r *http.Request) bool {
+	return !strings.Contains(r.URL.EscapedPath(), "%")
 }
 
 // writeText sends a short plain-text response.

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/kritagya20/Visitor-Counter-Service/internal/store"
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
@@ -22,6 +24,12 @@ type fakeDB struct {
 	limitErr error
 	refuse   bool     // no unit is left
 	used     []string // names of the limits that were asked
+
+	public, broken      bool
+	keyHash             []byte // the right one
+	accessErr, statsErr error
+	accesses            int
+	ranges              [][2]*time.Time // that were read
 }
 
 func (f *fakeDB) UseUnit(_ context.Context, limit visits.Limit, _ []byte) (bool, error) {
@@ -45,6 +53,19 @@ func (f *fakeDB) VerifiedSites(context.Context) ([]visits.Site, error) {
 func (f *fakeDB) SiteTotals(context.Context, string) (store.Totals, error) {
 	f.reads++
 	return store.Totals{TotalViews: 5, UniqueVisitors: 2, RefreshSeconds: 30, WindowMinutes: 60}, f.totalsErr
+}
+
+func (f *fakeDB) ReadAccess(_ context.Context, _ string, keyHash []byte) (public, allowed bool, err error) {
+	f.accesses++
+	return f.public, f.public || (keyHash != nil && bytes.Equal(keyHash, f.keyHash)), f.accessErr
+}
+
+func (f *fakeDB) Stats(_ context.Context, _ string, from, to *time.Time) (store.Stats, error) {
+	f.ranges = append(f.ranges, [2]*time.Time{from, to})
+	if f.broken {
+		panic("a bug in the store")
+	}
+	return store.Stats{Days: []store.Day{{Day: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)}}}, f.statsErr
 }
 
 func (f *fakeDB) RecordVisit(_ context.Context, _ visits.Site, visitor visits.Visitor) (store.Totals, error) {
