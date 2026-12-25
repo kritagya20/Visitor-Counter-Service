@@ -6,11 +6,11 @@ import (
 	"github.com/kritagya20/Visitor-Counter-Service/internal/visits"
 )
 
-// summary returns a site's totals to anyone, and counts nothing.
+// summary returns a site's totals to its own pages, and counts nothing.
 func (h *handler) summary(w http.ResponseWriter, r *http.Request) {
-	// Set first, because a browser hides even the status of an answer without it. It is the same for
-	// every website, so the edge cache needs only one copy.
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	// The edge cache then never gives an answer to another origin than the one it was made for. Set first,
+	// so that no answer goes out without it.
+	w.Header().Set("Vary", "Origin")
 
 	// Random parameters and encoded letters would skip the edge cache.
 	if !isPlainURL(r) {
@@ -23,8 +23,13 @@ func (h *handler) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The list in memory stops made-up IDs from reaching the database.
-	if _, err := h.sites.Find(r.Context(), siteID); err != nil {
+	site, err := h.sites.Find(r.Context(), siteID)
+	if err != nil {
 		fail(w, r, err)
+		return
+	}
+	// Before the limit, so that another website cannot use up its visitors' reads.
+	if !fromSite(w, r, site) {
 		return
 	}
 	// The edge cache answers most reads. This covers those that get past it.

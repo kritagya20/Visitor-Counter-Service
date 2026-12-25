@@ -160,7 +160,7 @@ func TestOneLimitFails(t *testing.T) {
 				t.Errorf("visit = %+v, want view 1", got)
 			}
 			if tt.readFails {
-				wantInternalError(t, "summary", read, "*")
+				wantInternalError(t, "summary", read, site.origin)
 			} else if got := read.totals(t); got.TotalViews != counted {
 				t.Errorf("summary = %+v, want %d views", got, counted)
 			}
@@ -244,7 +244,7 @@ func TestOddAddressHeadersAreRefused(t *testing.T) {
 		wantInternalError(t, fmt.Sprintf("summary for %q", values), s.post(t, sites[0], "", "Firefox", func(r *http.Request) {
 			change(r)
 			r.Method, r.URL.Path = "GET", "/v1/sites/"+sites[0].id+"/summary"
-		}), "*")
+		}), sites[0].origin)
 	}
 	s.wantCounts(t, sites[0], 0, 0)
 	if rows := s.number(t, `SELECT count(*) FROM traffic_limits`); rows != 0 {

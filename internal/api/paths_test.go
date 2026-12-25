@@ -64,15 +64,13 @@ func TestBadPathsAreRefused(t *testing.T) {
 			if header.Get("Location") != "" || header.Get("Cache-Control") != "no-store" {
 				t.Errorf("Location = %q, Cache-Control = %q, want none and no-store", header.Get("Location"), header.Get("Cache-Control"))
 			}
-			wantVary, wantAllowed := "", ""
+			wantVary := ""
 			switch tt.wantRoute {
-			case visit:
+			case visit, summary:
 				wantVary = "Origin"
-			case summary:
-				wantAllowed = "*"
 			}
-			if header.Get("Vary") != wantVary || header.Get("Access-Control-Allow-Origin") != wantAllowed {
-				t.Errorf("Vary = %q, allowed origin = %q, want %q and %q", header.Get("Vary"), header.Get("Access-Control-Allow-Origin"), wantVary, wantAllowed)
+			if header.Get("Vary") != wantVary || header.Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("Vary = %q, allowed origin = %q, want %q and none", header.Get("Vary"), header.Get("Access-Control-Allow-Origin"), wantVary)
 			}
 			if lines := logLines(t, logs.String()); len(lines) != 1 || lines[0]["route"] != tt.wantRoute || lines[0]["status"] != float64(tt.wantStatus) {
 				t.Errorf("log = %s, want one line with route %q and status %d", &logs, tt.wantRoute, tt.wantStatus)

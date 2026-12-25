@@ -78,7 +78,7 @@ func TestSwitchesInEveryCombination(t *testing.T) {
 				if name == "visits" || name == "summary" {
 					path = "/v1/sites/" + id + "/" + name
 				}
-				if request == visit && origin != "https://example.com" && !tt.servicePaused {
+				if (request == visit || request == summary) && origin != "https://example.com" && !tt.servicePaused {
 					want = 403
 				}
 				r, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, nil)

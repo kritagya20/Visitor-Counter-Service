@@ -11,9 +11,10 @@ paths:
       operationId: readSummary
       summary: Read a site's totals without counting a visit
       description: >
-        Any website may call this from a browser. The answer can be 15 seconds old. It takes no URL
-        parameters and no encoded characters in the path. A paused site keeps its last totals. One network
-        address can make 60 requests a minute that the cache does not answer.
+        Only the site's own pages may call this. The browser sends the Origin header itself, and it must match
+        the origin registered for the site. The answer can be 15 seconds old. It takes no URL parameters and no
+        encoded characters in the path. A paused site keeps its last totals. One network address can make 60
+        requests a minute that the cache does not answer.
       parameters:
         - $ref: "#/components/parameters/SiteId"
       responses:
@@ -23,11 +24,15 @@ paths:
             Cache-Control:
               schema: { type: string, const: "public, max-age=0, s-maxage=15" }
             Access-Control-Allow-Origin:
-              schema: { type: string, const: "*" }
+              description: The site's registered origin
+              schema: { type: string, example: "https://example.com" }
+            Vary:
+              schema: { type: string, const: Origin }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Totals" }
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }

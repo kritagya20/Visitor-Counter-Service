@@ -217,17 +217,20 @@ func TestSummaryFailsWhileDatabaseIsStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	for name, copy := range map[string]*service{"totals stuck": &warm, "site list stuck": s} {
+	for name, tt := range map[string]struct {
+		copy    *service
+		allowed string // nobody, while the site's origin is not known
+	}{"totals stuck": {&warm, sites[0].origin}, "site list stuck": {s, ""}} {
 		wg.Go(func() {
 			began := time.Now()
-			got := copy.read(t, sites[0])
+			got := tt.copy.read(t, sites[0])
 			if took := time.Since(began); took < 3*time.Second || took > 8*time.Second {
 				t.Errorf("%s: answer took %v, want about 5 seconds", name, took)
 			}
 			if got.status != 500 || strings.TrimSpace(got.body) != `{"error":"internal"}` {
 				t.Errorf("%s: answer = %d %s, want 500 without details", name, got.status, got.body)
 			}
-			if cache, origin := got.header.Get("Cache-Control"), got.header.Get("Access-Control-Allow-Origin"); cache != "no-store" || origin != "*" {
+			if cache, origin := got.header.Get("Cache-Control"), got.header.Get("Access-Control-Allow-Origin"); cache != "no-store" || origin != tt.allowed {
 				t.Errorf("%s: Cache-Control = %q, allowed origin = %q", name, cache, origin)
 			}
 		})

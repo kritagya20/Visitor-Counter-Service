@@ -67,12 +67,9 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	// This stops other websites. Scripts can fake an origin.
-	if r.Header.Get("Origin") != site.Origin {
-		writeError(w, http.StatusForbidden, "origin_not_allowed")
+	if !fromSite(w, r, site) {
 		return
 	}
-	w.Header().Set("Access-Control-Allow-Origin", site.Origin)
 
 	ip, err := clientIP(r)
 	if err != nil {
@@ -94,6 +91,17 @@ func (h *handler) recordVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, "no-store", newTotalsResponse(site.ID, totals))
+}
+
+// fromSite lets only the site's own pages go on. If it returns false, it has sent the answer. This stops other
+// websites. Scripts can fake an origin.
+func fromSite(w http.ResponseWriter, r *http.Request, site visits.Site) bool {
+	if r.Header.Get("Origin") != site.Origin {
+		writeError(w, http.StatusForbidden, "origin_not_allowed")
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", site.Origin)
+	return true
 }
 
 // withinLimit counts a request against its address's limit. If it returns false, it has sent the answer.

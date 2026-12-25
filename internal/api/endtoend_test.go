@@ -169,26 +169,6 @@ func newAddress() string {
 	return fmt.Sprintf("2001:db8:%x:%x::1", block[:2], block[2:])
 }
 
-// send asks for a path as a stranger would, from a new address each time.
-func (s *service) send(t *testing.T, method, path string) answer {
-	t.Helper()
-	r, err := http.NewRequestWithContext(t.Context(), method, s.url+path, nil)
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	r.Header.Set(ipHeader, newAddress())
-	response, err := client.Do(r)
-	if err != nil {
-		t.Fatalf("send request: %v", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatalf("read response: %v", err)
-	}
-	return answer{response.StatusCode, response.Header, string(body)}
-}
-
 // setState changes a site the way the operator would.
 func (s *service) setState(t *testing.T, site testSite, state string) {
 	t.Helper()

@@ -55,7 +55,7 @@ func TestMinuteLimitsAreSharedByInstances(t *testing.T) {
 	head := s.post(t, sites[0], "203.0.113.7", "", func(r *http.Request) {
 		r.Method, r.URL.Path = "HEAD", "/v1/sites/"+sites[0].id+"/summary"
 	})
-	if head.status != 429 || head.header.Get("Access-Control-Allow-Origin") != "*" || head.header.Get("Cache-Control") != "no-store" {
+	if head.status != 429 || head.header.Get("Access-Control-Allow-Origin") != sites[0].origin || head.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("HEAD over the limit = %d %v", head.status, head.header)
 	}
 	refused := s.post(t, sites[0], "203.0.113.7", "Firefox", nil)

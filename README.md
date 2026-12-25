@@ -4,7 +4,7 @@ A small Go API that counts total views and unique visitors for websites that hav
 
 Static sites have nowhere to store a visitor count. This service gives them one: the site sends a request when a page loads, and the API returns the updated totals to display. It sets no cookies and never stores IP addresses.
 
-This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). Any project can read the public totals. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
+This repository is only the API. A page that shows the numbers belongs to its own project; the first will be [my portfolio](https://kritagya20.github.io/portfolio-website-react). A site's totals are given only to that site's own pages. Each site's analytics are private to its owner unless they choose to open them. Nobody needs an account or a login.
 
 > **In development:** recording visits and reading totals work today. Parts marked *planned* describe version 1 and are not built yet. See [Status](#status).
 
@@ -46,7 +46,7 @@ Version 1 covers:
 
 - **Total views and unique visitors**, counted for the site as a whole
 - **Analytics** by day, country, device type and referrer
-- **Public totals** that need no API key and work from any website
+- **Totals for the site's own pages**, without an API key
 - **Private analytics by default**, readable only with that site's read key
 - **Ownership checks** before a new site is activated
 - **Accurate under load**: simultaneous visits are neither lost nor counted twice
@@ -134,10 +134,11 @@ Run this after the page has rendered, and hide the counter if the request fails,
 
 To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests. Give visitors a button to pause the updates too, as [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) asks.
 
-To read the totals from anywhere else:
+The totals are given only to the site's registered origin, so call the API directly from the page. A proxy on the page's own address does not work, because the browser then sends no `Origin`. To check the totals yourself:
 
 ```bash
-curl https://your-deployment.vercel.app/v1/sites/portfolio/summary
+curl -H "Origin: https://your-site.example" \
+  https://your-deployment.vercel.app/v1/sites/portfolio/summary
 ```
 
 *Planned:* to read a private site's analytics, send its read key from a backend:
@@ -156,7 +157,7 @@ Never put a read key in frontend code, where anyone can copy it.
 | Endpoint | Purpose | Access | State |
 | --- | --- | --- | --- |
 | `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin | Built |
-| `GET /v1/sites/{siteId}/summary` | Return the totals | Public | Built |
+| `GET /v1/sites/{siteId}/summary` | Return the totals | The site's registered origin | Built |
 | `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Planned |
 
 ### Visits and summary
@@ -211,7 +212,7 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | --- | --- |
 | `400` | Invalid date, date range or body, an unknown URL parameter, or an encoded character in the path |
 | `401` | Private analytics requested without a valid key for that site (*planned*) |
-| `403` | Visit sent from an unregistered origin |
+| `403` | Visit or summary requested from an unregistered origin |
 | `404` | Unknown or unverified site ID |
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded |
@@ -220,7 +221,7 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 
 Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. *Planned:* private analytics are never cached.
 
-Public totals are cached for 15 seconds, so they can be slightly behind.
+The totals are cached for 15 seconds, separately for each origin, so they can be slightly behind.
 
 ## Access and site ownership
 
@@ -231,7 +232,7 @@ Today the operator can add their own sites with `add-own-site`, and stop and res
 | Role | How they get access | What they can do |
 | --- | --- | --- |
 | Visitor | Nothing needed | Be counted and see the totals |
-| Public | Nothing needed | Read any verified site's totals, and analytics that an owner has made public |
+| Public | Nothing needed | Read analytics that an owner has made public |
 | Site owner | A read key, sent with each request | Read their own site's private analytics |
 | Operator | The admin command, which needs `ADMIN_DATABASE_URL` | Add, verify, pause and remove sites; change settings; issue and cancel keys |
 
@@ -279,7 +280,7 @@ A change takes effect within about a minute, without a redeploy. A new counting 
 ```mermaid
 flowchart LR
     S["Registered website"] -->|"record visits, read totals"| E["Vercel firewall and edge cache"]
-    O["Other projects"] -->|"read totals, or analytics with a key"| E
+    O["Other projects"] -->|"read analytics with a key"| E
     E -->|"visits, private and uncached reads"| A["Go API"]
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
@@ -330,7 +331,7 @@ vercel.json          Region and build settings
 - `DATABASE_URL`, `ADMIN_DATABASE_URL` and `VISITOR_HASH_KEY` are secrets. Keep them out of the repository and logs.
 - *Planned:* private analytics are sent with `Cache-Control: private, no-store` and cannot be requested from another website's frontend.
 - The IP address comes only from a header set by Vercel, and country will too, never from the request body. When hosting elsewhere, make sure your proxy sets these headers and that clients cannot override them.
-- The origin check stops other websites from recording visits, but scripts can fake an origin. The traffic caps and a firewall rule reduce this abuse; they cannot remove it entirely.
+- The origin check stops other websites from recording visits or showing a site's totals, but scripts can fake an origin. The traffic caps and a firewall rule reduce this abuse; they cannot remove it entirely.
 
 ## Development
 
