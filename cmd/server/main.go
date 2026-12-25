@@ -50,7 +50,7 @@ func run(logger *slog.Logger) error {
 	// Serve in a goroutine, so this one can wait for the stop signal.
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("server starting", "port", cfg.Port)
+		logger.Info("server starting", "port", cfg.Port, "paused", cfg.ServicePaused)
 		serveErr <- srv.ListenAndServe()
 	}()
 
@@ -71,9 +71,13 @@ func run(logger *slog.Logger) error {
 
 // newServer sets the port, the time limits and the log of the HTTP server.
 func newServer(cfg config.Config, db api.Database, logger *slog.Logger) *http.Server {
+	handler := api.New(db, cfg.VisitorHashKey, logger)
+	if cfg.ServicePaused {
+		handler = api.Paused(logger)
+	}
 	return &http.Server{
 		Addr:     fmt.Sprintf(":%d", cfg.Port),
-		Handler:  api.New(db, cfg.VisitorHashKey, logger),
+		Handler:  handler,
 		ErrorLog: api.ServerLog(logger),
 		// Every wait has a limit, so slow clients cannot hold the server.
 		ReadHeaderTimeout: 5 * time.Second,

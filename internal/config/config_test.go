@@ -29,6 +29,21 @@ func TestLoadReadsSettings(t *testing.T) {
 	}
 }
 
+func TestLoadReadsServicePaused(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		cfg, err := load(fakeEnv(map[string]string{"SERVICE_PAUSED": value, "DATABASE_URL": testURL, "VISITOR_HASH_KEY": testKey}))
+		if err != nil || cfg.ServicePaused != want {
+			t.Errorf("%q: paused = %v, %v, want %v", value, cfg.ServicePaused, err, want)
+		}
+	}
+	// A guess could leave the service running while the operator believes it is paused.
+	for _, value := range []string{"TRUE", "1", "yes", " true", "0"} {
+		if _, err := load(fakeEnv(map[string]string{"SERVICE_PAUSED": value, "DATABASE_URL": testURL, "VISITOR_HASH_KEY": testKey})); !errors.Is(err, ErrBadServicePaused) {
+			t.Errorf("%q: error = %v, want %v", value, err, ErrBadServicePaused)
+		}
+	}
+}
+
 func TestLoadUsesDefaultPort(t *testing.T) {
 	cfg, err := load(fakeEnv(map[string]string{"DATABASE_URL": testURL, "VISITOR_HASH_KEY": testKey}))
 	if err != nil {

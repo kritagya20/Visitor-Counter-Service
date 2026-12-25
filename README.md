@@ -36,7 +36,7 @@ This repository is only the API. A page that shows the numbers belongs to its ow
 | Rate limits and traffic caps for each network address | Built |
 | Bot filter | Built |
 | `pause-site` and `resume-site` admin commands | Built |
-| Pause switch for the whole service | Planned |
+| `SERVICE_PAUSED` switch for the whole service | Built |
 | Ownership checks, read keys and analytics | Planned |
 | Load tests, scheduled jobs and automatic deployment | Planned |
 
@@ -216,7 +216,7 @@ Names with fewer than 5 views in the range are grouped as `other`, so a small co
 | `413` | Request body over 2 KB |
 | `429` | Rate limit exceeded |
 | `500` | The service failed; the visit may not have been counted |
-| `503` | Service paused by the operator (*planned*), or `/health` cannot reach the database |
+| `503` | Service paused by the operator, or `/health` cannot reach the database |
 
 Each network address can make 30 visit requests and 60 read requests a minute. A minute starts with the first request. Reads answered by the edge cache do not count. *Planned:* private analytics are never cached.
 
@@ -259,7 +259,7 @@ A read key works for one site and can only read. It is shown once, and the datab
 | `DATABASE_URL` | PostgreSQL connection for the API, using an account that cannot change the schema |
 | `ADMIN_DATABASE_URL` | PostgreSQL connection for migrations and admin commands. Never set it on the API host |
 | `VISITOR_HASH_KEY` | Secret key used to hash visitor and network identifiers |
-| `SERVICE_PAUSED` | Pauses the whole service after a redeploy (*planned*; not read yet) |
+| `SERVICE_PAUSED` | Set to `true` to pause the whole service after a redeploy. Every request then gets `503`, without using the database |
 | `PORT` | Port the server listens on; set by the host in production |
 
 ### Site settings
@@ -284,7 +284,7 @@ flowchart LR
     A -->|SQL| D[("PostgreSQL on Neon")]
 ```
 
-For each visit, the finished API will do the following. The pause switches and analytics are still *planned*.
+For each visit, the finished API will do the following. Analytics are still *planned*.
 
 1. Checks the URL, input size, site and origin without using the database.
 2. Hashes the visitor's details and discards the IP address.

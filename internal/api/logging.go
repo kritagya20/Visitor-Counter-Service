@@ -42,7 +42,7 @@ func (s *statusRecorder) Write(body []byte) (int, error) {
 }
 
 // withLogging gives each request a random ID, logs one line when it ends and turns a panic into a 500.
-// Next must be the router itself: it stores the route in the request it receives.
+// Next must be the router itself, if there is one: it stores the route in the request it receives.
 func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

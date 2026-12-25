@@ -101,6 +101,13 @@ func TestVisitAnswersMatchContract(t *testing.T) {
 		}
 		codes[code] = true
 	}
+	rec := httptest.NewRecorder()
+	Paused(slog.New(slog.DiscardHandler)).ServeHTTP(rec, visitRequest(path, ""))
+	statuses[strconv.Itoa(rec.Code)] = true
+	if strings.TrimSpace(rec.Body.String()) != `{"error":"paused"}` {
+		t.Errorf("paused service answers %s", rec.Body)
+	}
+	codes["paused"] = true
 	for _, status := range want.visits {
 		if !statuses[status] {
 			t.Errorf("status %s is in the contract but was never returned", status)

@@ -20,6 +20,9 @@ var ErrNoAdminDatabaseURL = errors.New("ADMIN_DATABASE_URL must be set")
 // ErrBadHashKey means VISITOR_HASH_KEY was missing, too short or not hexadecimal.
 var ErrBadHashKey = errors.New("VISITOR_HASH_KEY must be at least 64 hexadecimal characters")
 
+// ErrBadServicePaused means SERVICE_PAUSED had an unknown value, which could leave the service running by mistake.
+var ErrBadServicePaused = errors.New("SERVICE_PAUSED must be true, false or empty")
+
 // minHashKeyBytes matches the size of the SHA-256 output.
 const minHashKeyBytes = 32
 
@@ -28,6 +31,7 @@ type Config struct {
 	Port           int
 	DatabaseURL    string
 	VisitorHashKey []byte
+	ServicePaused  bool
 }
 
 // Load reads the environment and refuses missing or invalid values.
@@ -52,7 +56,12 @@ func load(getenv func(string) string) (Config, error) {
 		return Config{}, ErrBadHashKey
 	}
 
-	return Config{Port: port, DatabaseURL: databaseURL, VisitorHashKey: hashKey}, nil
+	paused := getenv("SERVICE_PAUSED")
+	if paused != "" && paused != "true" && paused != "false" {
+		return Config{}, ErrBadServicePaused
+	}
+
+	return Config{Port: port, DatabaseURL: databaseURL, VisitorHashKey: hashKey, ServicePaused: paused == "true"}, nil
 }
 
 // LoadAdminDatabaseURL reads the only setting the admin command needs.

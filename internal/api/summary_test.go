@@ -86,6 +86,10 @@ func TestSummary(t *testing.T) {
 			}
 		})
 	}
+	paused := httptest.NewRecorder()
+	Paused(slog.New(slog.DiscardHandler)).ServeHTTP(paused, summaryRequest(path))
+	wantSummaryHeaders(t, paused, "no-store")
+	statuses[strconv.Itoa(paused.Code)] = true
 	if got := slices.Sorted(maps.Keys(statuses)); !slices.Equal(got, want.summary) {
 		t.Errorf("returned %v, but openapi.yaml lists %v", got, want.summary)
 	}

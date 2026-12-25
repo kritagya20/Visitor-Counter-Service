@@ -31,6 +31,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/sites/{siteId}/visits:
     post:
       operationId: recordVisit
@@ -61,6 +62,7 @@ paths:
         "413": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /health:
     get:
       operationId: health
@@ -78,10 +80,12 @@ paths:
               schema: { type: string, const: bad request }
         "500": { $ref: "#/components/responses/Error" }
         "503":
-          description: The database cannot be reached
+          description: The database cannot be reached, or the operator has paused the whole service
           content:
             text/plain:
               schema: { type: string, const: unavailable }
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 components:
   parameters:
     SiteId:
@@ -127,3 +131,4 @@ components:
             - body_too_large # 413: body over 2 KB
             - rate_limited # 429: over 30 visits or 60 reads in a minute from one network address
             - internal # 500: the service failed; the visit may not have been counted
+            - paused # 503: the operator has paused the whole service, on every path
