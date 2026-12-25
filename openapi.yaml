@@ -1,10 +1,12 @@
 openapi: 3.1.0
 info:
   title: Visitor Counter Service
-  version: 0.1.0
+  version: 1.0.0
   description: Counts total views and unique visitors for websites that have no backend.
 servers:
   - url: https://visitor-counter-service.vercel.app
+# Nothing needs a key unless it says so itself.
+security: []
 paths:
   /v1/sites/{siteId}/stats:
     get:
