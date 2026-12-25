@@ -173,7 +173,7 @@ func countVisitor(ctx context.Context, tx pgx.Tx, site visits.Site, visitor visi
 	return 0, nil
 }
 
-// VerifiedSites lists the sites whose totals anyone may read. Only those that are not paused accept visits.
+// VerifiedSites lists the sites whose owner is verified. Only those that are not paused accept visits.
 func (s *Store) VerifiedSites(ctx context.Context) ([]visits.Site, error) {
 	rows, err := s.pool.Query(ctx, `SELECT site_id, origin, window_minutes, state = 'paused' FROM sites WHERE state <> 'pending'`)
 	if err != nil {
