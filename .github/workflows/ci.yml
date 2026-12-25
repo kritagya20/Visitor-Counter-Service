@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call: # by the release, for every push to main
 
 # Read-only access is enough for every job.
 permissions:
@@ -70,5 +69,9 @@ jobs:
         run: |
           tracked=$(git ls-files | grep -E '(^|/)\.env(\..+)?$' | grep -v '\.env\.example$' || true)
           if [ -n "$tracked" ]; then echo "Tracked env files:"; echo "$tracked"; exit 1; fi
+      - name: Encryption script
+        run: .github/scripts/encrypt_test.sh
+      - name: Release script
+        run: .github/scripts/release_test.sh
       - name: No leaked secrets
         run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner .
