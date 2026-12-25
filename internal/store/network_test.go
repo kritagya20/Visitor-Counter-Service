@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // visitTimeout is the time the API gives a whole visit.
@@ -139,24 +137,26 @@ func TestVisitsWorkSoonAfterConnectionsHung(t *testing.T) {
 	db.wantCounts(t, site, 1, 1)
 }
 
+// fillPool leaves the pool with as many open, unused connections as it can have.
+func (s *Store) fillPool(t *testing.T) {
+	t.Helper()
+	for range maxConns {
+		conn, err := s.pool.Acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Closing the store waits for every connection, so a failed test must give its own back too.
+		defer conn.Release()
+	}
+}
+
 func TestVisitReplacesSilentlyDeadConnections(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	site := db.addSite(t)
 	p, s := openThroughProxy(t)
 
-	// Fill the pool, so the next visit can meet only dead connections.
-	var open []*pgxpool.Conn
-	for range maxConns {
-		conn, err := s.pool.Acquire(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		open = append(open, conn)
-	}
-	for _, conn := range open {
-		conn.Release()
-	}
+	s.fillPool(t) // so the next visit can meet only dead connections
 	p.cut()
 	// pgxpool checks only connections that were idle for a second, by its own clock.
 	time.Sleep(1100 * time.Millisecond)
