@@ -130,7 +130,8 @@ func parseNewSite(command string, args []string, out io.Writer) (id, origin stri
 	flags.StringVar(&id, "id", "", "site ID: lower-case letters, digits and dashes")
 	rawOrigin := flags.String("origin", "", "scheme and host of the site, like https://example.com")
 	settings = visits.DefaultSettings
-	addSettings(flags, &settings, " (default 30)", " (default 60)")
+	addSettings(flags, &settings,
+		fmt.Sprintf(" (default %d)", settings.RefreshSeconds), fmt.Sprintf(" (default %d)", settings.WindowMinutes))
 	if err := parseOptions(flags, args, &id); err != nil {
 		return "", "", settings, err
 	}
@@ -214,6 +215,30 @@ func changeSite(ctx context.Context, args []string, out io.Writer,
 	return nil
 }
 
+// removeSite deletes a site if its ID was typed twice, because the counts cannot be brought back.
+func removeSite(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("remove-site", flag.ContinueOnError)
+	flags.SetOutput(out)
+	id := flags.String("id", "", "site ID")
+	confirm := flags.String("confirm", "", "the same site ID again; the site's counts cannot be brought back")
+	if err := parseOptions(flags, args, id); err != nil {
+		return err
+	}
+	if *confirm != *id {
+		return errors.New("-confirm must repeat the site ID, because the counts cannot be brought back")
+	}
+	db, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.RemoveSite(ctx, *id); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Removed %s with all its counts and keys.\n", *id)
+	return nil
+}
+
 // setStartingCounts checks the options and replaces a site's starting counts.
 func setStartingCounts(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("set-starting-counts", flag.ContinueOnError)
@@ -281,28 +306,4 @@ func openDatabase(ctx context.Context) (*store.Store, error) {
 		return nil, err
 	}
 	return store.Open(ctx, databaseURL)
-}
-
-// removeSite deletes a site if its ID was typed twice, because the counts cannot be brought back.
-func removeSite(ctx context.Context, args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("remove-site", flag.ContinueOnError)
-	flags.SetOutput(out)
-	id := flags.String("id", "", "site ID")
-	confirm := flags.String("confirm", "", "the same site ID again; the site's counts cannot be brought back")
-	if err := parseOptions(flags, args, id); err != nil {
-		return err
-	}
-	if *confirm != *id {
-		return errors.New("-confirm must repeat the site ID, because the counts cannot be brought back")
-	}
-	db, err := openDatabase(ctx)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := db.RemoveSite(ctx, *id); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Removed %s with all its counts and keys.\n", *id)
-	return nil
 }
