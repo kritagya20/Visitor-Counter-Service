@@ -95,8 +95,10 @@ paths:
       operationId: recordVisit
       summary: Record a page load and return the new totals
       description: >
-        Call this once when a page loads. The browser sends the Origin header itself, and it must match
-        the origin registered for the site. A repeated call counts as another view. It takes no URL
+        Call this once when a page loads, or only once a day for each browser if the site's frontend remembers
+        its last visit. GET /v1/sites/{siteId}/summary reads the totals without counting, for the page loads in
+        between. The browser sends the Origin header itself, and it must match the origin registered for the
+        site. A repeated call counts as another view. It takes no URL
         parameters and no encoded characters in the path. One network address can make 30 requests a minute
         to all sites together. To one site it adds at most 500 views a day, and 20 unique visitors in one
         counting window. Send the body as plain text, without a content type of its own; it is always read as

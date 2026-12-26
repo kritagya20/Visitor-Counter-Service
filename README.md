@@ -139,6 +139,8 @@ if (response.ok) {
 
 The body is optional and says which website the visitor came from. Set no content type: `application/json` makes the browser ask for permission first, which this API does not answer.
 
+This adds a view on every page load. To add fewer, [count each browser once a day](#count-each-browser-once-a-day).
+
 Run this after the page has rendered, and hide the counter if the request fails, so that an outage never affects the page.
 
 To keep an open page up to date, fetch `/summary` every `refreshSeconds`. This never adds a view. Pause while the tab is hidden and stop after 10 minutes to avoid needless requests. Give visitors a button to pause the updates too, as [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) asks.
@@ -159,14 +161,89 @@ curl -H "Authorization: Bearer $READ_KEY" \
 
 Never put a read key in frontend code, where anyone can copy it.
 
+### Count each browser once a day
+
+The first example adds a view on every page load, including refreshes. A site can instead count each browser once every 24 hours and still show the current total on every load.
+
+For example, user 1 visits and is counted, and user 2 visits later. When user 1 refreshes within 24 hours, they see the total with user 2's visit in it, but are not counted again.
+
+| Situation | What the page does |
+| --- | --- |
+| This browser has recorded no visit in the last 24 hours | Calls `POST /visits`, then saves the total and the time in `localStorage` |
+| It has recorded one in the last 24 hours | Calls `GET /summary` and shows its total. Updates the saved total but not the saved time, so that refreshing does not extend the 24 hours |
+| The request fails | Shows the last saved total, or hides the counter if there is none |
+
+This example needs an element such as `<span id="visitor-count" hidden></span>` and runs as a module:
+
+```js
+const API = "https://your-deployment.vercel.app/v1/sites/portfolio";
+const KEY = "visitor-counter";
+const DAY = 24 * 60 * 60 * 1000;
+
+function load() {
+  try {
+    return JSON.parse(localStorage.getItem(KEY));
+  } catch {
+    return null; // localStorage is blocked, or its text is damaged
+  }
+}
+
+function save(visit) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(visit));
+  } catch {
+    // Blocked or full. The total can still be shown.
+  }
+}
+
+function recordVisit() {
+  const referrer = document.referrer ? new URL(document.referrer).origin : "";
+  return fetch(`${API}/visits`, {
+    method: "POST",
+    body: JSON.stringify({ referrer }),
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
+function readSummary() {
+  return fetch(`${API}/summary`, { signal: AbortSignal.timeout(5000) });
+}
+
+async function getTotal() {
+  const saved = load();
+  const age = saved ? Date.now() - saved.time : DAY;
+  const counted = age >= 0 && age < DAY; // below 0 if the clock was set back
+  try {
+    const response = await (counted ? readSummary() : recordVisit());
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    const { totalViews } = await response.json();
+    const total = counted ? Math.max(saved.total, totalViews) : totalViews;
+    save({ total, time: counted ? saved.time : Date.now() });
+    return total;
+  } catch {
+    return saved ? saved.total : null;
+  }
+}
+
+const total = await getTotal();
+const counter = document.querySelector("#visitor-count");
+counter.hidden = total === null;
+if (total !== null) counter.textContent = total.toLocaleString();
+```
+
+- **The summary can be slightly behind**, because it is cached for 15 seconds. The example shows the higher of the saved and fetched totals, so that the number does not drop right after a visit is counted.
+- **The 24 hours are the site's own choice**, made in its frontend. They are separate from the service's counting window (`windowMinutes`), which decides unique visitors.
+- **`totalViews` then means something else**: at most one view per browser every 24 hours, not every page load. Clearing `localStorage` or using another browser counts again.
+- **The browser keeps the 24 hours, so they are not exact.** A browser that blocks `localStorage` is counted on every load. Two tabs opened at the same moment, or a visit whose answer never arrived, can count twice.
+
 ## API
 
 [`openapi.yaml`](openapi.yaml) describes the endpoints that are built. `GET /health` reports whether the API can reach its database.
 
 | Endpoint | Purpose | Access | State |
 | --- | --- | --- | --- |
-| `POST /v1/sites/{siteId}/visits` | Record a page load and return the new totals | The site's registered origin | Built |
-| `GET /v1/sites/{siteId}/summary` | Return the totals | The site's registered origin | Built |
+| `POST /v1/sites/{siteId}/visits` | Add a view and return the new totals | The site's registered origin | Built |
+| `GET /v1/sites/{siteId}/summary` | Return the totals; never adds a view | The site's registered origin | Built |
 | `GET /v1/sites/{siteId}/stats?from=&to=` | Return analytics for a date range | The site's read key, or public if the owner allows it | Built |
 
 ### Visits and summary
